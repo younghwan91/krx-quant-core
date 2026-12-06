@@ -737,15 +737,24 @@ def compute_features_v2(
 
 
 def cross_section_ranks_v2(
-    cumval: ArrayLike, last: ArrayLike, prevclose: ArrayLike
+    cumval: ArrayLike, last: ArrayLike, prevclose: ArrayLike, *, stable: bool = False
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """84번 ``build_day`` 의 ``cum_rank``·``dayret_rank`` 식 그대로(편의 함수, 커널 출력 아님).
+
+    **동점 결정성.** 기본(``stable=False``)은 원본처럼 numpy 기본 ``argsort``
+    (``kind="quicksort"``, 불안정)다. 동점(장 초반 ``cumval = 0``, 전일 종가가 없어
+    ``dayret = −1e9`` 인 종목들)끼리의 순위는 numpy 정렬 구현에 달려 있어, numpy 버전이나
+    CPU(SIMD 디스패치)가 다르면 달라질 수 있다 — 학습 캐시를 만든 머신과 실매매 머신 사이도
+    마찬가지다. 동점이 없는 입력의 순위는 어디서나 같다. ``stable=True`` 면 ``kind="stable"`` 로
+    정렬해 동점은 **입력 순서(앞 종목이 상위)** 로 정해진다 — numpy 버전·CPU 와 무관하다.
+    동점 순서가 기본과 다를 수 있으므로 기존 학습 캐시와 섞지 않는다.
 
     Args:
         cumval, last: 축 0 이 종목인 ``(종목, n초)``(배치) 또는 ``(종목,)``(실시간 한 초) —
             :data:`STEP_COLUMNS_V2` 의 보조 열. 종목 순서는 원본처럼 **종목코드 정렬**이어야
             동점 순위가 같다(``argsort`` 동점 처리가 입력 순서에 달려 있다).
         prevclose: 종목별 전일 종가(없으면 nan).
+        stable: 참이면 안정 정렬로 동점을 입력 순서대로 매긴다(옵트인, 위 참고).
 
     Returns:
         ``(cum_rank, dayret_rank)`` float64, 1 이 최상위. 순위 대상 종목 집합은 호출부 몫이다 —
@@ -760,11 +769,17 @@ def cross_section_ranks_v2(
     pc = np.asarray(prevclose, dtype=np.float64)
     if cum.shape != lst.shape or cum.ndim not in (1, 2) or pc.shape != (cum.shape[0],):
         raise ValueError("cumval/last must be (codes,) or (codes, n); prevclose (codes,)")
-    rank = (-cum).argsort(axis=0).argsort(axis=0) + 1
     pc = pc.reshape((-1,) + (1,) * (cum.ndim - 1))
     with np.errstate(divide="ignore", invalid="ignore"):
         dayret = (lst / pc - 1) * 100
-    dayret_rank = (-np.nan_to_num(dayret, nan=-1e9)).argsort(axis=0).argsort(axis=0) + 1
+    key_ret = -np.nan_to_num(dayret, nan=-1e9)
+    if stable:
+        # 두 번째 argsort 는 순열(동점 없음)이라 kind 와 무관하다 — 첫 정렬만 동점 순서를 정한다.
+        rank = (-cum).argsort(axis=0, kind="stable").argsort(axis=0, kind="stable") + 1
+        dayret_rank = key_ret.argsort(axis=0, kind="stable").argsort(axis=0, kind="stable") + 1
+    else:
+        rank = (-cum).argsort(axis=0).argsort(axis=0) + 1
+        dayret_rank = key_ret.argsort(axis=0).argsort(axis=0) + 1
     return rank.astype(float), dayret_rank.astype(float)
 
 

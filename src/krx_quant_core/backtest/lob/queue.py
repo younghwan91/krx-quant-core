@@ -22,6 +22,12 @@
    내 가격에 새 최우선 호가로 선다(앞 잔량 0).
 4. 매 초 판정 순서: 관통(체결가가 내 가격을 넘거나 반대 1호가가 내 가격 이내 → 남은 전량
    내 가격에 체결) → 내 가격 체결량으로 앞 잔량 소진·부분 체결 → 스냅샷 잔량 변화로 앞 잔량 갱신.
+   **기본값의 귀결**: 3 에서 쓸어 먹은 반대 잔량은 (가정 7 때문에) 다음 초 스냅샷에도 그대로
+   보이므로, 4 의 "반대 1호가가 내 가격 이내" 관통이 **같은 유동성을 한 번 더** 써서 남은 전량을
+   체결한다(보이는 잔량보다 큰 공격 주문일수록 체결을 부풀린다). ``sweep_consumes=True`` 는
+   도착 때 가격별로 먹은 양을 기억해, 반대 호가 관통을 "내 가격 이내 어느 단계의 잔량이 내가
+   먹은 양보다 많을 때"로 좁힌다(체결가 관통 ``lo < P``/``hi > P`` 는 그대로). 도착 때 쓸지 않은
+   주문의 결과는 옵션과 무관하다.
 5. 내 가격이 보이는 10단계 밖(더 깊음)이면 앞 잔량을 모른다 — 보이게 되는 첫 초에 그 잔량
    전부를 앞으로 친다. 그 전에는 관통으로만 체결.
 6. 지연은 정수 초다. 초 미만 지연은 이 데이터로 모델링할 수 없다 — 1초 지연이 최선의 근사.
@@ -144,6 +150,55 @@ def _qfunc(x: float, model: int, power: float) -> float:
 
 
 @njit
+def _through_after_sweep(
+    buy: bool,
+    P: float,
+    opx: NDArray[np.float64],
+    oqty: NDArray[np.float64],
+    lo: float,
+    hi: float,
+    eat_px: NDArray[np.float64],
+    eat_q: NDArray[np.float64],
+) -> bool:
+    """``sweep_consumes`` 관통 판정 — 도착 때 먹은 반대 잔량은 다시 쓰지 않는다.
+
+    체결가가 내 가격을 넘으면(매수 ``lo < P``, 매도 ``hi > P``) 기본과 같이 관통이다. 반대 호가는
+    내 가격 이내 단계의 잔량이 그 가격에서 내가 도착 때 먹은 양보다 **많을** 때만 관통이다
+    (새로 들어온 유동성). 잔량이 nan 인 단계는 관통으로 치지 않는다.
+
+    Args:
+        buy: 매수 주문이면 참.
+        P: 내 지정가.
+        opx: 그 초 반대 호가 가격(단계별).
+        oqty: 그 초 반대 호가 잔량(단계별).
+        lo: 그 초 체결가 최저(없으면 nan).
+        hi: 그 초 체결가 최고(없으면 nan).
+        eat_px: 도착 때 먹은 단계 가격(안 먹은 칸은 nan).
+        eat_q: 도착 때 그 가격에서 먹은 양.
+
+    Returns:
+        관통이면 참.
+    """
+    if buy:
+        if lo == lo and lo < P:
+            return True
+    elif hi == hi and hi > P:
+        return True
+    for k in range(opx.shape[0]):
+        p = opx[k]
+        if p != p:
+            continue
+        if (buy and p <= P) or ((not buy) and p >= P):
+            eaten = 0.0
+            for j in range(eat_px.shape[0]):
+                if eat_px[j] == p:
+                    eaten = eat_q[j]
+            if oqty[k] > eaten:
+                return True
+    return False
+
+
+@njit
 def _simulate_limit(
     side: NDArray[np.int8],
     price: NDArray[np.float64],
@@ -153,6 +208,7 @@ def _simulate_limit(
     max_wait: int,
     model: int,
     power: float,
+    sweep_consumes: bool,
     bid_px: NDArray[np.float64],
     bid_qty: NDArray[np.float64],
     ask_px: NDArray[np.float64],
@@ -182,6 +238,7 @@ def _simulate_limit(
         max_wait: 도착 뒤 최대 대기 초.
         model: :data:`QUEUE_MODELS` 안의 인덱스(``_M_*``).
         power: ``prob_power`` 의 지수.
+        sweep_consumes: 참이면 도착 때 쓸어 먹은 반대 잔량을 관통 판정에서 다시 쓰지 않는다.
         bid_px: ``(n초, levels)`` 매수 호가 가격.
         bid_qty: ``(n초, levels)`` 매수 호가 잔량.
         ask_px: ``(n초, levels)`` 매도 호가 가격.
@@ -222,6 +279,9 @@ def _simulate_limit(
         filled = 0.0
         notional = 0.0
         first = -1
+        # 도착 때 가격별로 먹은 양(sweep_consumes 일 때만 읽는다).
+        eat_px = np.full(levels, np.nan)
+        eat_q = np.zeros(levels)
         # 도착: 반대 호가 스윕(테이커)
         for k in range(levels):
             p = opx[e, k]
@@ -232,6 +292,8 @@ def _simulate_limit(
                 if take > 0:
                     filled += take
                     notional += take * p
+                    eat_px[k] = p
+                    eat_q[k] = take
         taker = filled
         if filled > 0:
             first = e
@@ -260,7 +322,11 @@ def _simulate_limit(
             for s in range(e + 1, end + 1):
                 rem = Q - filled
                 # 1) 관통
-                if buy:
+                if sweep_consumes and taker > 0:
+                    through = _through_after_sweep(
+                        buy, P, opx[s], oqty[s], lo[s], hi[s], eat_px, eat_q
+                    )
+                elif buy:
                     through = (lo[s] == lo[s] and lo[s] < P) or (
                         opx[s, 0] == opx[s, 0] and opx[s, 0] <= P
                     )
@@ -379,6 +445,7 @@ def simulate_limit_orders(
     latency: Any = 1,
     queue_model: QueueModel = "risk_averse",
     power: float = 2.0,
+    sweep_consumes: bool = False,
 ) -> LimitFillResult:
     """지정가 주문 묶음을 서로 독립으로 시뮬레이션(내 주문끼리 대기열을 다투지 않는다).
 
@@ -392,6 +459,9 @@ def simulate_limit_orders(
         latency: 주문 → 도착 지연(정수 초, 스칼라 또는 주문별 — 실측 분포에서 뽑아 넣는다).
         queue_model: :data:`QUEUE_MODELS` 중 하나.
         power: ``prob_power`` 의 지수.
+        sweep_consumes: 도착 때 쓸어 먹은 반대 잔량을 다음 초 관통 판정이 다시 쓰지 않게 한다
+            (모듈 설명 가정 4 의 귀결, 옵트인). 기본 ``False`` 는 기존 수치 그대로다. 모든
+            ``queue_model`` 에 적용되고, 도착 때 쓸지 않은 주문의 결과는 바뀌지 않는다.
 
     Returns:
         주문별 체결 결과(:class:`LimitFillResult`).
@@ -426,6 +496,7 @@ def simulate_limit_orders(
         int(max_wait),
         QUEUE_MODELS.index(queue_model),
         float(power),
+        bool(sweep_consumes),
         book.bid_px,
         book.bid_qty,
         book.ask_px,
