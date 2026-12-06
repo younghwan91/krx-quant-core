@@ -65,7 +65,7 @@ from krx_quant_core.runtime.schemas import (
     RunRecord,
     RunStartRow,
 )
-from krx_quant_core.stats.cv import Fold, fold_consistency, rdist
+from krx_quant_core.stats.cv import Fold, fold_consistency, fold_selection_deltas, rdist
 from krx_quant_core.stats.fragility import fragility_report, tail_removal, win_conditional
 from krx_quant_core.stats.metrics import (
     paired_bootstrap,
@@ -76,6 +76,8 @@ from krx_quant_core.stats.metrics import (
 from krx_quant_core.stats.schemas import (
     DeflatedSharpeReport,
     FoldConsistency,
+    FoldDeltaRow,
+    FoldSelectionDeltas,
     FragilityReport,
     PairedBootstrapResult,
     PairedDateBootstrapResult,
@@ -369,6 +371,13 @@ def test_cv_outputs_match_schemas():
         fold_consistency(entry, feature, value, [fold], 0.5, min_train=10, min_sel=1),
         fold_consistency(entry, feature, value, [fold], 0.5, min_train=999),
     )
+    deltas = [
+        fold_selection_deltas(entry, feature, value, [fold], 0.5, min_train=10, min_sel=1),
+        fold_selection_deltas(entry, feature, value, [fold], 0.5, min_train=10, min_sel=999),
+        fold_selection_deltas(entry, feature, value, [fold], 0.5, min_train=999),
+    ]
+    _check(FoldSelectionDeltas, *deltas)
+    _check(FoldDeltaRow, *(r for d in deltas for r in d["rows"]))
 
 
 # ── runtime: RUNS.jsonl · OOS 잠금 파일 ───────────────────────────────────────────

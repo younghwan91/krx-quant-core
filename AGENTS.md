@@ -73,9 +73,10 @@ numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `typecheck`(
 
 - **수치 동일성이 계약이다.** 소비 레포는 실매매·연구 숫자를 코어로 갈아타며 바이트 동일을 증명했다. 기존 함수의 출력이
   바뀌는 변경은 새 옵션·새 함수로 내고 기본값은 그대로 둔다. 이식(port)은 원본과 무작위·실데이터 대조 테스트를 같이 넣는다.
-- 통계 함수는 숫자만 낸다 — `pass`/`fail`/`verdict` 같은 판정 키를 돌려주면 `tests/stats/test_stats_sharpe.py` 가 막는다.
-  합격선은 소비 레포의 사전등록 문서 몫이다. (가드가 보는 것은 `deflated_sharpe_from_sample`·`stats.ic` 뿐이다 — 새 통계 함수는
-  가드 테스트에 직접 넣는다.)
+- 통계 함수는 숫자만 낸다 — 판정 키(`pass`/`fail`/`ok`/`verdict` …)·bool 값·판정 단어 문자열을 돌려주면
+  `tests/stats/test_stats_numbers_only.py` 가 막는다. 이 가드는 `stats.__all__` 의 공개 함수 **전부**를 부른다 — 새 공개 함수는
+  그 파일 `_CALLS` 에 호출 예를 넣어야 테스트가 통과한다. 계약 예외(`fold_consistency`·`regime_buckets`·`selection_bias_report`
+  의 기존 키)는 같은 파일 `_ALLOWED` 에 이유와 함께 있다. 합격선은 소비 레포의 사전등록 문서 몫이다.
 - 호가단위 표의 정본은 `kiwoom-client` 다 — 여기서 다시 정의하지 않는다.
 - `execution`(OMS·KiwoomBroker)은 실주문 경로다. 주문 제출 재시도 금지·청산은 킬이 막지 않음·`fills_verified=False` 기본 등
   원칙은 `docs/guide.md` "안전 규칙"을 먼저 읽고 바꾼다.

@@ -93,7 +93,7 @@ src/krx_quant_core/
 ├── stats/               순수 함수(numpy/pandas) — 숫자만 반환
 │   ├── sharpe.py        deflated_sharpe(_from_sample), probabilistic_sharpe, t_haircut, bootstrap_mean_ci
 │   ├── metrics.py       ann_sharpe, cagr, max_drawdown, newey_west_t, paired_bootstrap, summarize_periods
-│   ├── cv.py            walk_forward, purge_embargo, rolling_folds, fold_consistency, oos_fixed
+│   ├── cv.py            walk_forward, purge_embargo, rolling_folds, fold_selection_deltas, fold_consistency(폐기 예정), oos_fixed
 │   ├── fragility.py     fragility_report, tail_removal, monster_share
 │   ├── selection.py     selection_bias_report, expected_max_of_m
 │   ├── matched_null.py  matched_control, matched_alpha, cluster_bootstrap_ci
@@ -109,7 +109,7 @@ src/krx_quant_core/
     ├── host.py          BACKTEST_HOST="simnode", require_backtest_host, require_host
     ├── gitstate.py      git_head, git_dirty, runs_root, label_dir, resolve_trials_dir, validate_label
     ├── runs.py          start_run(컨텍스트 매니저), Run.log_result, DataSpec, read_runs
-    ├── oos.py           define_oos, lock_prereg, check, OOSLocked, RunRefused
+    ├── oos.py           define_oos, lock_prereg, check, OOSLocked, RunRefused, OOSUndefinedWarning
     ├── runindex.py      upsert, sync (Postgres kqc_runs 색인, 실패 허용)
     ├── nightly.py       load_jobs, run_nightly, read_status, augmented_path
     ├── pins.py          read_pins, format_table, Pin
