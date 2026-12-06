@@ -37,9 +37,9 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | M3 | Medium | `rank_tilt_backtest` 가 미래 수익 존재 여부로 유니버스를 고른다(생존 편향) | `backtest/crosssectional.py:107-108` | 옵트인 | **반영(옵트인 `delisting_exit`, #58)** |
 | M4 | Medium | `staggered_tranche_backtest` 가 신호와 같은 종가에 진입할 수 있다 | `backtest/crosssectional.py:226-238` | 옵트인 | **반영(옵트인 `entry_lag`, #58)** |
 | M5 | Medium | `normalize_code("005930_NX")` → `"5930NX"` | `market/codes.py:214-225` | `_` 포함 입력만 | 실서버 확인 후 |
-| M6 | Medium | `risk_inputs._load` 가 범주형 code 를 버려 문자열 수백만 개를 정렬한다 | `data/risk_inputs.py:360-362` | 없음 | 제안 |
-| M7 | Medium | `_asof_shares`·`_ttm_panel` 이 행마다 남은 꼬리 전체를 다시 쓴다 | `data/risk_inputs.py:153-168, 286-299` | 없음 | 제안 |
-| M8 | Medium | `matched_control` 이 거래마다 층 후보 배열 전체를 복사한다 | `stats/matched_null.py:56-64` | 없음 | 제안 |
+| M6 | Medium | `risk_inputs._load` 가 범주형 code 를 버려 문자열 수백만 개를 정렬한다 | `data/risk_inputs.py:360-362` | 없음(비트 동일) | **반영** |
+| M7 | Medium | `_asof_shares`·`_ttm_panel` 이 행마다 남은 꼬리 전체를 다시 쓴다 | `data/risk_inputs.py:153-168, 286-299` | 없음(비트 동일) | **반영** |
+| M8 | Medium | `matched_control` 이 거래마다 층 후보 배열 전체를 복사한다 | `stats/matched_null.py:56-64` | 없음(같은 시드 같은 표본) | **반영** |
 | M9 | Medium | `_snap_retro` 가 이벤트 없는 행까지 파이썬으로 돈다 | `data/daily.py:397-398` | 없음 | 제안 |
 | M10 | Medium | `session="regular"` 가 거래일마다 캐시 없는 분봉 집계를 날린다 | `data/daily.py:563-564` | 옵트인 캐시 | 제안 |
 | M11 | Medium | optuna 경로가 CI 에서 한 번도 돌지 않는다 | `.github/workflows/ci.yml:44,55` | 없음 | 제안 |
@@ -389,7 +389,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 - 주의: swing-it `book/parity.py:10` 이 비공개 `_trailing_adv` 를 직접 import 한다 — 시그니처·출력은 그대로 두었다.
   공개 API 로 올리거나 소비 레포가 공개 경로를 쓰게 하는 것은 후속.
 
-### M6 [Medium] `risk_inputs._load` 가 범주형 `code` 를 문자열로 푼다
+### M6 [Medium] `risk_inputs._load` 가 범주형 `code` 를 문자열로 푼다 — 반영
 
 - 위치: `data/risk_inputs.py:360-362` — `load_daily_bars` 는 정렬된 `pd.Categorical` 을 주는데(`daily.py:274-276`) `.astype(str)` 로 풀어
   `daily_panel` 이 빠른 길(`daily.py:906-910`) 대신 `np.unique(object)`(914)로 600만~900만 행 문자열 정렬을 한다.
@@ -401,7 +401,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
      panel = daily_panel(bars, ("close", "trade_value"))
 ```
 
-### M7 [Medium] `_asof_shares`·`_ttm_panel` 의 O(행 × T) 꼬리 쓰기
+### M7 [Medium] `_asof_shares`·`_ttm_panel` 의 O(행 × T) 꼬리 쓰기 — 반영
 
 - 위치: `data/risk_inputs.py:153-168`(`out[i, a:] = v`), `286-299`(`out[i, a:] = _ttm(state)`) — 종목당 50~100 버전 × T≈4,000 × N≈4,000 ≈ 10⁹ 쓰기.
 - 패치: 받아들인 행을 `(a, v)` 구간 목록으로 모아 `out[i, a0:a1] = v` 로 한 번씩 쓴다(같은 `a` 는 마지막 값으로 덮기 — 안정 정렬 유지).
@@ -422,7 +422,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 +            ref[i, a0:a1] = r
 ```
 
-### M8 [Medium] `matched_control` 의 거래당 O(pool) 복사
+### M8 [Medium] `matched_control` 의 거래당 O(pool) 복사 — 반영
 
 - 위치: `stats/matched_null.py:56-64` — `cand = cand[cand != tidx]` 가 거래마다 층 전체를 복사(1만 거래 × 100만 행 층 = 10¹⁰ 비교).
 - 비트 동일: `rng.choice` 가 같은 배열을 받으므로 난수열·표본이 같다. `tidx` 가 층에 없을 때만 필터를 건너뛴다.
@@ -435,6 +435,13 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 +            if cand is not None and exclude_self and tidx in members[key]:
                  cand = cand[cand != tidx]
 ```
+
+- 반영(#59): 위 초안은 자기 자신이 층에 **있을 때** 여전히 층을 복사하고(신호 거래가 풀의 부분집합인 흔한 경우),
+  `set(tolist())` 는 datetime64 색인에서 `Timestamp` 와 맞지 않는다. 그래서 층을 한 번 정렬해 자기 위치만 이분 탐색으로
+  찾고, `rng.choice(m)`(문서상 `choice(np.arange(m))` 과 같은 난수열)으로 뽑은 위치를 그 위치를 건너뛰게 옮긴다.
+  같은 자료형의 불·정수·부동소수·naive datetime64, 문자열뿐인 object 색인에서만 이 길로 가고 나머지는 옛 필터.
+  대조: `tests/stats/test_matched_null_perf.py`(중복 라벨·NaN·NaT·빈 입력·섞인 색인). M6·M7 대조:
+  `tests/data/test_risk_inputs_perf.py`.
 
 ### M9 [Medium] `_snap_retro` 전 행 파이썬 루프
 
