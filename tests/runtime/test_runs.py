@@ -24,7 +24,7 @@ def repo(tmp_path, monkeypatch):
     subprocess.run([*g, "init", "-q"], check=True)
     subprocess.run([*g, "config", "user.email", "t@example.com"], check=True)
     subprocess.run([*g, "config", "user.name", "t"], check=True)
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     subprocess.run([*g, "add", "a.py"], check=True)
     subprocess.run([*g, "commit", "-qm", "init"], check=True)
     return tmp_path
@@ -32,7 +32,7 @@ def repo(tmp_path, monkeypatch):
 
 def _rows(repo, label):
     p = label_dir(repo, label) / "RUNS.jsonl"
-    return [json.loads(x) for x in p.read_text().splitlines()]
+    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
 
 
 CFG = {"thr": 0.7, "hold": 300}
@@ -47,7 +47,7 @@ def test_refused_off_simnode_writes_nothing(repo, monkeypatch):
 
 
 def test_dirty_tree_refused_unless_allowed(repo):
-    (repo / "a.py").write_text("x = 2\n")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
     with pytest.raises(runs.RunRefused, match="uncommitted"):
         with runs.start_run("a", CFG, repo_root=repo):
             pass
@@ -57,7 +57,7 @@ def test_dirty_tree_refused_unless_allowed(repo):
 
 
 def test_untracked_files_do_not_make_dirty(repo):
-    (repo / "scratch.txt").write_text("tmp")
+    (repo / "scratch.txt").write_text("tmp", encoding="utf-8")
     with runs.start_run("a", CFG, repo_root=repo):
         pass
 
@@ -115,11 +115,12 @@ def test_final_goes_through_oos_check(repo):
         with runs.start_run("a", CFG, repo_root=repo, data=oos_range):
             pass
     doc = repo / "prereg.md"
-    doc.write_text("rules")
+    doc.write_text("rules", encoding="utf-8")
     oos.lock_prereg("a", doc, repo_root=repo)
     with runs.start_run("a", CFG, repo_root=repo, data=oos_range, final=True) as run:
         pass
-    assert json.loads((label_dir(repo, "a") / "FINAL.lock").read_text())["run_id"] == run.run_id
+    final = json.loads((label_dir(repo, "a") / "FINAL.lock").read_text(encoding="utf-8"))
+    assert final["run_id"] == run.run_id
     with pytest.raises(oos.RunRefused, match="FINAL"):
         with runs.start_run("a", CFG, repo_root=repo, data=oos_range, final=True):
             pass

@@ -14,7 +14,7 @@ READMES = [p for p in (ROOT / "README.md", ROOT / "README.en.md") if p.is_file()
 
 
 def _cases(path: Path) -> list[tuple[str, str, str]]:
-    block = re.search(r"```python\n(.*?)```", path.read_text(), re.S)
+    block = re.search(r"```python\n(.*?)```", path.read_text(encoding="utf-8"), re.S)
     assert block, f"{path.name}: python 블록 없음"
     setup, cases = [], []
     for line in block.group(1).splitlines():

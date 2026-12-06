@@ -50,7 +50,7 @@ def _run_remote_script_offline(tmp_path, env_text: str) -> tuple[str, set[str]]:
     home = tmp_path / "home"
     (home / "git" / "scalp-it").mkdir(parents=True)
     (home / "git" / "quant-airflow").mkdir(parents=True)
-    (home / "git" / "quant-airflow" / ".env").write_text(env_text)
+    (home / "git" / "quant-airflow" / ".env").write_text(env_text, encoding="utf-8")
     bindir = tmp_path / "bin"
     bindir.mkdir()
     (bindir / "git").write_text(
@@ -58,9 +58,10 @@ def _run_remote_script_offline(tmp_path, env_text: str) -> tuple[str, set[str]]:
         'for a in "$@"; do\n'
         f'  [ "$a" = rev-parse ] && {{ echo {SHA}; exit 0; }}\n'
         '  [ "$a" = worktree ] && { mkdir -p "${@: -2:1}"; exit 0; }\n'
-        "done\nexit 0\n"
+        "done\nexit 0\n",
+        encoding="utf-8",
     )
-    (bindir / "uv").write_text("#!/usr/bin/env bash\nexit 0\n")
+    (bindir / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     for f in bindir.iterdir():
         f.chmod(0o755)
     show = 'printf "%s=[%s]\\n" KR_QUANT_DB "$KR_QUANT_DB" DART_API_KEY "$DART_API_KEY"'
@@ -136,16 +137,18 @@ def test_oos_prereg_and_runs_subcommands(tmp_path, monkeypatch, capsys):
     assert cli.main(["oos", "define", "lab", "--start", "2026-09-08", "--end", "2026-09-15",
                      "--repo-root", root]) == 2  # fmt: skip
     doc = tmp_path / "p.md"
-    doc.write_text("x")
+    doc.write_text("x", encoding="utf-8")
     assert cli.main(["prereg", "lock", "lab", str(doc), "--repo-root", root]) == 0
-    assert json.loads((label_dir(tmp_path, "lab") / "PREREG.lock").read_text())["doc"] == "p.md"
+    prereg = json.loads((label_dir(tmp_path, "lab") / "PREREG.lock").read_text(encoding="utf-8"))
+    assert prereg["doc"] == "p.md"
     rows = [
         {"event": "start", "run_id": "r1", "ts": "2026-09-15T23:00:00+09:00", "git_sha": SHA,
          "n_trials": 3},
         {"event": "end", "run_id": "r1", "status": "ok", "result": {"mean_bp": 1.5}},
     ]  # fmt: skip
     (label_dir(tmp_path, "lab") / "RUNS.jsonl").write_text(
-        "\n".join(json.dumps(r) for r in rows) + "\n"
+        "\n".join(json.dumps(r) for r in rows) + "\n",
+        encoding="utf-8",
     )
     capsys.readouterr()
     assert cli.main(["runs", "ls", "lab", "--repo-root", root]) == 0
@@ -177,15 +180,15 @@ def test_nightly_status_subcommand_exit_code_and_table(tmp_path, capsys):
     out = tmp_path / "nightly"
     ok = {"name": "smoke", "rc": 0, "secs": 1.0, "timed_out": False, "skipped": None}
     (out / "2026-09-23").mkdir(parents=True)
-    (out / "2026-09-23" / "dt.json").write_text(json.dumps([{**ok, "rc": 127}]))
-    (out / "2026-09-23" / "sc.json").write_text(json.dumps([ok]))
+    (out / "2026-09-23" / "dt.json").write_text(json.dumps([{**ok, "rc": 127}]), encoding="utf-8")
+    (out / "2026-09-23" / "sc.json").write_text(json.dumps([ok]), encoding="utf-8")
 
     assert cli.main(["nightly", "status", "--out", str(out), "--days", "30"]) == 1
     text = capsys.readouterr().out
     assert "dt/smoke" in text and "rc=127" in text and "1d FAIL" in text
     assert "sc/smoke" in text
 
-    (out / "2026-09-23" / "dt.json").write_text(json.dumps([ok]))
+    (out / "2026-09-23" / "dt.json").write_text(json.dumps([ok]), encoding="utf-8")
     assert cli.main(["nightly", "status", "--out", str(out), "--days", "30"]) == 0
 
 
@@ -195,7 +198,8 @@ def test_nightly_prints_failed_line_to_stderr(tmp_path, monkeypatch, capsys):
     repo = tmp_path / "myrepo"
     (repo / "research").mkdir(parents=True)
     (repo / "research" / "nightly.toml").write_text(
-        '[[job]]\nname = "bad"\ncmd = ["false"]\nweekdays_only = false\n'
+        '[[job]]\nname = "bad"\ncmd = ["false"]\nweekdays_only = false\n',
+        encoding="utf-8",
     )
     assert cli.main(["nightly", str(repo)]) == 1
     err = capsys.readouterr().err
@@ -217,7 +221,8 @@ def test_nightly_output_lines_carry_the_run_date(tmp_path, monkeypatch, capsys):
     (repo / "research").mkdir(parents=True)
     (repo / "research" / "nightly.toml").write_text(
         '[[job]]\nname = "bad"\ncmd = ["false"]\nweekdays_only = false\n'
-        '[[job]]\nname = "good"\ncmd = ["true"]\nweekdays_only = false\n'
+        '[[job]]\nname = "good"\ncmd = ["true"]\nweekdays_only = false\n',
+        encoding="utf-8",
     )
     assert cli.main(["nightly", str(repo)]) == 1  # 실제 실패는 여전히 exit 1
     cap = capsys.readouterr()

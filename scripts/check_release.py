@@ -40,15 +40,15 @@ def versions(root: Path = ROOT) -> dict[str, list[str]]:
         자리 이름 → 그 자리에서 찾은 버전 문자열 목록.
     """
     out: dict[str, list[str]] = {}
-    pyproject = tomllib.loads((root / "pyproject.toml").read_text())
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     out["pyproject.toml"] = [pyproject["project"]["version"]]
-    init = (root / "src/krx_quant_core/__init__.py").read_text()
+    init = (root / "src/krx_quant_core/__init__.py").read_text(encoding="utf-8")
     out["__init__.__version__"] = re.findall(r'^__version__\s*=\s*"([^"]+)"', init, re.M)
-    readme = (root / "README.md").read_text()
+    readme = (root / "README.md").read_text(encoding="utf-8")
     out["README.md"] = re.findall(rf"{PACKAGE}==([0-9][0-9A-Za-z.+-]*)", readme) + re.findall(
         rf"{PACKAGE}@v([0-9][0-9A-Za-z.+-]*)", readme
     )
-    lock = tomllib.loads((root / "uv.lock").read_text())
+    lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
     out["uv.lock"] = [p["version"] for p in lock.get("package", []) if p.get("name") == PACKAGE]
     return out
 

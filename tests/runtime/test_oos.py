@@ -30,7 +30,7 @@ def test_no_definition_passes(repo):
 def test_define_writes_file_and_refuses_redefine(repo):
     p = oos.define_oos("a", "2026-09-08", "2026-09-15", repo_root=repo)
     assert p == label_dir(repo, "a") / "OOS.json"
-    assert json.loads(p.read_text())["start"] == "2026-09-08"
+    assert json.loads(p.read_text(encoding="utf-8"))["start"] == "2026-09-08"
     with pytest.raises(oos.RunRefused, match="already"):
         oos.define_oos("a", "2026-09-01", "2026-09-15", repo_root=repo)
     with pytest.raises(ValueError):
@@ -66,11 +66,11 @@ def test_final_once(repo):
     oos.define_oos("a", "2026-09-08", "2026-09-15", repo_root=repo)
     doc = _prereg(repo)
     lock = oos.lock_prereg("a", doc, repo_root=repo)
-    assert json.loads(lock.read_text())["doc"] == "docs/prereg.md"
+    assert json.loads(lock.read_text(encoding="utf-8"))["doc"] == "docs/prereg.md"
     with pytest.raises(oos.RunRefused, match="already"):
         oos.lock_prereg("a", doc, repo_root=repo)
     oos.check("a", "2026-09-08", "2026-09-15", repo_root=repo, final=True, run_id="r1")
-    final = json.loads((label_dir(repo, "a") / "FINAL.lock").read_text())
+    final = json.loads((label_dir(repo, "a") / "FINAL.lock").read_text(encoding="utf-8"))
     assert final["run_id"] == "r1"
     with pytest.raises(oos.RunRefused, match="FINAL"):
         oos.check("a", "2026-09-08", "2026-09-15", repo_root=repo, final=True)
