@@ -87,7 +87,7 @@ numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `typecheck`(
 
 ## 코딩 컨벤션
 
-- Python 3.11+, `from __future__ import annotations`, 타입 힌트. ruff `line-length = 100`, 규칙 `E,F,I,W,UP,B`(import 정렬 포함).
+- Python 3.11+, `from __future__ import annotations`, 타입 힌트. ruff `line-length = 100`, 규칙 `E,F,I,W,UP,B`(import 정렬 포함) + `PLW1514`(텍스트 입출력은 `encoding="utf-8"` 명시).
 - 주석·docstring 은 한국어(왜 그렇게 했는지를 적는다), 식별자는 영어. 커밋 메시지는 **영어 Conventional Commits**(본문에 이유).
 - 선택 의존성(numba·psycopg·optuna·cmaes·cvxpy)은 **함수 안에서 지연 임포트**하고, 없으면 설치 안내가 담긴 예외를 낸다.
   모듈 최상위에서 임포트하지 않는다 — `[dev]` 만 깐 CI 잡이 깨진다. 테스트는 `pytest.importorskip` 으로 건너뛴다.

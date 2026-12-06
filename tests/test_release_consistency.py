@@ -42,16 +42,21 @@ def _fake_repo(
 ):
     (tmp_path / "src/krx_quant_core").mkdir(parents=True)
     (tmp_path / "pyproject.toml").write_text(
-        f'[project]\nname = "krx-quant-core"\nversion = "{py}"\n'
+        f'[project]\nname = "krx-quant-core"\nversion = "{py}"\n',
+        encoding="utf-8",
     )
-    (tmp_path / "src/krx_quant_core/__init__.py").write_text(f'__version__ = "{init}"\n')
+    (tmp_path / "src/krx_quant_core/__init__.py").write_text(
+        f'__version__ = "{init}"\n', encoding="utf-8"
+    )
     (tmp_path / "README.md").write_text(
         f"pip install krx-quant-core=={readme[0]}\n"
-        f'pip install "krx-quant-core @ git+https://github.com/x/krx-quant-core@v{readme[1]}"\n'
+        f'pip install "krx-quant-core @ git+https://github.com/x/krx-quant-core@v{readme[1]}"\n',
+        encoding="utf-8",
     )
     (tmp_path / "uv.lock").write_text(
         f'version = 1\n\n[[package]]\nname = "krx-quant-core"\nversion = "{lock}"\n\n'
-        '[[package]]\nname = "numpy"\nversion = "2.0.0"\n'
+        '[[package]]\nname = "numpy"\nversion = "2.0.0"\n',
+        encoding="utf-8",
     )
     return tmp_path
 
@@ -76,7 +81,7 @@ def test_any_stale_place_is_reported(cr, tmp_path, kw, where):
 
 def test_missing_place_is_reported(cr, tmp_path):
     root = _fake_repo(tmp_path)
-    (root / "README.md").write_text("no install line\n")
+    (root / "README.md").write_text("no install line\n", encoding="utf-8")
     assert cr.check_versions(root) == ["README.md: 버전을 못 찾음 (기대 1.2.3)"]
 
 

@@ -33,7 +33,7 @@ timeout_min = 0.01
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     (repo / "research").mkdir(parents=True)
-    (repo / "research" / "nightly.toml").write_text(TOML)
+    (repo / "research" / "nightly.toml").write_text(TOML, encoding="utf-8")
     return repo
 
 
@@ -72,7 +72,7 @@ def test_run_nightly_isolates_success_failure_timeout(tmp_path, monkeypatch):
     assert by_name["slow-job"].timed_out is True
     assert by_name["slow-job"].secs < 4  # 0.01min=0.6s 타임아웃, sleep 5 까지 안 기다림
 
-    summary = json.loads((out / "2026-09-14" / "repo.json").read_text())
+    summary = json.loads((out / "2026-09-14" / "repo.json").read_text(encoding="utf-8"))
     assert {row["name"] for row in summary} == {"ok-job", "fail-job", "slow-job"}
     for log_name in ("repo-ok-job.log", "repo-fail-job.log", "repo-slow-job.log"):
         assert (out / "2026-09-14" / log_name).exists()
@@ -184,7 +184,8 @@ cmd = ["/no/such/binary-xyz"]
 [[job]]
 name = "ok-job"
 cmd = ["true"]
-"""
+""",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     results = ni.run_nightly(repo, out_root=out, today=MONDAY)
@@ -194,7 +195,7 @@ cmd = ["true"]
     assert by_name["missing-executable"].timed_out is False
     assert by_name["ok-job"].rc == 0
 
-    summary = json.loads((out / "2026-09-14" / "repo.json").read_text())
+    summary = json.loads((out / "2026-09-14" / "repo.json").read_text(encoding="utf-8"))
     assert {row["name"] for row in summary} == {"missing-executable", "ok-job"}
 
 
@@ -218,7 +219,8 @@ cmd = ["/no/such/binary-xyz"]
 [[job]]
 name = "ok-job"
 cmd = ["true"]
-"""
+""",
+        encoding="utf-8",
     )
     from krx_quant_core.runtime import cli
 
@@ -271,7 +273,7 @@ def test_cli_nightly_exit_code(tmp_path, monkeypatch, capsys):
 )
 def test_load_jobs_missing_name_or_cmd_names_job_index(tmp_path, body, missing):
     (tmp_path / "research").mkdir()
-    (tmp_path / "research" / "nightly.toml").write_text(body)
+    (tmp_path / "research" / "nightly.toml").write_text(body, encoding="utf-8")
     idx = 1 if missing == "name" else 0
     with pytest.raises(ValueError, match=rf"job\[{idx}\].*{missing}"):
         ni.load_jobs(tmp_path)
@@ -287,7 +289,9 @@ def test_run_nightly_summary_is_utf8(tmp_path, monkeypatch):
     _sim(monkeypatch)
     repo = tmp_path / "레포"
     (repo / "research").mkdir(parents=True)
-    (repo / "research" / "nightly.toml").write_text('[[job]]\nname = "잡"\ncmd = ["true"]\n')
+    (repo / "research" / "nightly.toml").write_text(
+        '[[job]]\nname = "잡"\ncmd = ["true"]\n', encoding="utf-8"
+    )
     seen: list[object] = []
     real = Path.open
 
@@ -321,7 +325,7 @@ def test_run_nightly_finds_executable_outside_cron_path(tmp_path, monkeypatch):
     extra = tmp_path / "localbin"
     extra.mkdir()
     exe = extra / "my-uv"
-    exe.write_text("#!/bin/sh\necho ran-with-path=$PATH\n")
+    exe.write_text("#!/bin/sh\necho ran-with-path=$PATH\n", encoding="utf-8")
     exe.chmod(0o755)
     monkeypatch.setattr(ni, "EXTRA_PATH_DIRS", (str(extra),))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
@@ -329,12 +333,13 @@ def test_run_nightly_finds_executable_outside_cron_path(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     (repo / "research").mkdir(parents=True)
     (repo / "research" / "nightly.toml").write_text(
-        '[[job]]\nname = "needs-path"\ncmd = ["my-uv"]\n'
+        '[[job]]\nname = "needs-path"\ncmd = ["my-uv"]\n',
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     (res,) = ni.run_nightly(repo, out_root=out, today=MONDAY)
     assert res.rc == 0
-    log = (out / "2026-09-14" / "repo-needs-path.log").read_text()
+    log = (out / "2026-09-14" / "repo-needs-path.log").read_text(encoding="utf-8")
     assert str(extra) in log  # 자식에게도 보탠 PATH 가 넘어간다
 
 
@@ -343,19 +348,20 @@ def test_run_nightly_missing_executable_logs_searched_path(tmp_path, monkeypatch
     repo = tmp_path / "repo"
     (repo / "research").mkdir(parents=True)
     (repo / "research" / "nightly.toml").write_text(
-        '[[job]]\nname = "nope"\ncmd = ["no-such-binary-xyz-123"]\n'
+        '[[job]]\nname = "nope"\ncmd = ["no-such-binary-xyz-123"]\n',
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     (res,) = ni.run_nightly(repo, out_root=out, today=MONDAY)
     assert res.rc == 127
-    log = (out / "2026-09-14" / "repo-nope.log").read_text()
+    log = (out / "2026-09-14" / "repo-nope.log").read_text(encoding="utf-8")
     assert "executable not found: no-such-binary-xyz-123" in log
     assert "searched PATH=" in log
 
 
 def _write_summary(out: Path, day: str, repo: str, rows: list[dict]) -> None:
     (out / day).mkdir(parents=True, exist_ok=True)
-    (out / day / f"{repo}.json").write_text(json.dumps(rows))
+    (out / day / f"{repo}.json").write_text(json.dumps(rows), encoding="utf-8")
 
 
 def test_read_status_groups_by_repo_job_and_counts_fail_streak(tmp_path):
@@ -371,7 +377,8 @@ def test_read_status_groups_by_repo_job_and_counts_fail_streak(tmp_path):
     _write_summary(out, "2026-09-24", "sc", [to, {**ok, "name": "sweep"}])
     (out / "junk").mkdir()  # 날짜가 아닌 디렉터리는 무시
     (out / "2026-09-25").mkdir()
-    (out / "2026-09-25" / "dt.json").write_text("{not json")  # 깨진 파일은 경고 후 건너뜀
+    # 깨진 파일은 경고 후 건너뜀
+    (out / "2026-09-25" / "dt.json").write_text("{not json", encoding="utf-8")
 
     warnings: list[str] = []
     rows = ni.read_status(out, days=30, today=date(2026, 9, 30), warn=warnings.append)
