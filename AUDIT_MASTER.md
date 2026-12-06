@@ -635,10 +635,10 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 
 | ID | 위치 | 내용 |
 |---|---|---|
-| D1 | `backtest/lob/features_v2.py:614, 618` | `cross_section_ranks_v2` 가 안정 정렬이 아닌 `argsort` — 동점이 흔한 장 초반에 컴퓨터·numpy 버전마다 순위가 다를 수 있다 |
-| D2 | `backtest/lob/queue.py:158-167, 196-210` | 공격적 매수가 같은 매도 잔량을 두 초에 걸쳐 두 번 소비한다(테스트가 이 동작을 고정) |
-| D3 | `backtest/lob/features.py:280-291` | v1 `SecondFeatureStream.update_array` 가 입력 길이를 검사하지 않아 numba 경로에서 배열 밖을 읽는다 |
-| D4 | `backtest/lob/ceiling.py:194, 209-210` | `maker_pessimistic.fill_rate` 가 장 마감까지 H 초가 안 남은 체결을 미체결로 센다(H=7200 이면 ≈30%) |
+| D1 | `backtest/lob/features_v2.py:614, 618` | `cross_section_ranks_v2` 가 안정 정렬이 아닌 `argsort` — 동점이 흔한 장 초반에 컴퓨터·numpy 버전마다 순위가 다를 수 있다 — **반영**(옵트인 `stable=True`, #58) |
+| D2 | `backtest/lob/queue.py:158-167, 196-210` | 공격적 매수가 같은 매도 잔량을 두 초에 걸쳐 두 번 소비한다(테스트가 이 동작을 고정) — **반영**(옵트인 `sweep_consumes=True`, #58) |
+| D3 | `backtest/lob/features.py:280-291` | v1 `SecondFeatureStream.update_array` 가 입력 길이를 검사하지 않아 numba 경로에서 배열 밖을 읽는다 — **반영**(길이가 틀리면 `ValueError`, #58) |
+| D4 | `backtest/lob/ceiling.py:194, 209-210` | `maker_pessimistic.fill_rate` 가 장 마감까지 H 초가 안 남은 체결을 미체결로 센다(H=7200 이면 ≈30%) — **반영**(옵트인 `ceiling_table(fill_detail=True)`, #58) |
 | D5 | `portfolio/optimize.py:368, 390-395` | 거래정지 종목 하나가 종목 상한을 넘겨 들고 있으면 전체 문제가 infeasible — 아무것도 리밸런스하지 않는다 |
 | D6 | `risk/disclosure.py:160-174, 341-348` | 부분문자열 매칭이 "…지정해제"를 HARD 로 분류해 보유 중 강제 청산 신호를 낼 수 있다(dart.db 제목 전수 대조 필요) |
 | D7 | `risk/factor_model.py:363-366, 687` | 쌍별 결측 공분산 F 가 반정부호를 보장하지 않는데 `optimize._factor_root` 는 1e-10 으로 거부한다 |

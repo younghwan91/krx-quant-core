@@ -376,9 +376,19 @@ class SecondFeatureStream:
 
         Returns:
             길이 ``len(STEP_COLUMNS)`` 특징 배열(내부 버퍼 — 보관하려면 복사).
+
+        Raises:
+            ValueError: ``x`` 모양이 ``(len(INPUT_COLUMNS),)`` 가 아닐 때. numba 커널은 경계 검사를
+                하지 않아 짧은 입력(예: v2 의 9열 행)이면 버퍼 밖을 읽어 조용히 틀린 특징을 냈고,
+                폴백은 ``IndexError`` 였다. 긴 입력은 앞 10개만 쓰고 넘어갔다. 상태를 바꾸기 전에
+                막으므로 유효 입력의 결과는 그대로다
+                (:meth:`SecondFeatureStreamV2.update_array` 와 같은 검사).
         """
+        xa = np.ascontiguousarray(x, dtype=np.float64)
+        if xa.shape != (len(INPUT_COLUMNS),):
+            raise ValueError(f"x must have shape ({len(INPUT_COLUMNS)},), got {xa.shape}")
         step(
-            np.ascontiguousarray(x, dtype=np.float64),
+            xa,
             self._state,
             self._hist,
             self._out,
