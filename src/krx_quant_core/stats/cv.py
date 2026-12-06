@@ -27,7 +27,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .schemas import FoldConsistency, RDist
+from .schemas import FoldConsistency, FoldDeltaRow, FoldSelectionDeltas, RDist
 
 __all__ = [
     "Fold",
@@ -35,6 +35,7 @@ __all__ = [
     "Simulate",
     "entry_mask",
     "fold_consistency",
+    "fold_selection_deltas",
     "fold_slices",
     "oos_fixed",
     "purge_embargo",
@@ -406,6 +407,14 @@ def fold_consistency(
 
     반환: ``{"valid", "bent", "rows"}`` — rows 는 fold 별 상세 dict.
 
+    .. deprecated::
+        ``rows`` 의 ``"status"``(``"ok"``·``"sparse"``·``"train_short"``)와
+        ``"bent"``(bool)는 "통계 함수는 숫자만" 계약에 어긋나는 판정 모양이다(AUDIT M13).
+        새 코드는 같은 계산을 숫자로만 내는 :func:`fold_selection_deltas` 를 쓴다.
+        이 함수는 출력이 바이트 그대로 남는다 — swing-it
+        ``research/experiments/contrarian_selective.py`` 가 ``row["status"]``·``row["bent"]``
+        를 읽기 때문이다. 키를 지우거나 바꾸지 않는다.
+
     Args:
         entry: 트레이드별 진입일 배열.
         feature: 선별에 쓰는 특성 배열.
@@ -442,3 +451,69 @@ def fold_consistency(
         rows.append({"fold": f, "status": "ok", "theta": float(theta),
                      "base": b, "sel": s, "bent": bool(up)})
     return {"valid": valid, "bent": bent, "rows": rows}
+
+
+def fold_selection_deltas(
+    entry: np.ndarray,
+    feature: np.ndarray,
+    value: np.ndarray,
+    folds: Iterable[Fold],
+    frac: float,
+    *,
+    min_train: int = _DEFAULT_MIN_TRAIN,
+    min_sel: int = 15,
+    exit_dates: ArrayLike | None = None,
+    max_hold: int | None = None,
+    embargo_days: int = 0,
+) -> FoldSelectionDeltas:
+    """:func:`fold_consistency` 와 같은 계산을 숫자로만 낸다(판정 문자열·bool 없음).
+
+    fold 마다 TRAIN 에서 θ 를 배워(:func:`fold_slices`) TEST 의 base(전부)와 선별(feature≥θ)
+    R-분포를 비교한다. 폴드 상태는 숫자로 읽는다:
+
+    - TRAIN 부족: ``theta`` NaN, ``n_base``·``n_sel`` 0, ``base``·``sel`` ``None``.
+    - 선별 희소(``n_sel < min_sel``): ``sel`` ``None``, ``delta_expR`` NaN.
+    - 유효: ``delta_expR = sel.expR − base.expR``. 양수면 선별이 R-분포를 위로 굽혔다.
+
+    ``valid``·``bent`` 는 :func:`fold_consistency` 의 같은 이름 값과 언제나 같다(정수 개수).
+    합격선(몇 폴드 중 몇 개면 일관인가)은 소비 레포의 사전등록 문서 몫이다.
+
+    Args:
+        entry: 트레이드별 진입일 배열.
+        feature: 선별에 쓰는 특성 배열.
+        value: 평가값(R 등) 배열.
+        folds: 검사할 fold 들.
+        frac: 선별 비율(상위 ``frac`` 을 고른다).
+        min_train: TRAIN 유한 표본 최소 수.
+        min_sel: 선별 표본 최소 수. 미만이면 그 fold 는 무효.
+        exit_dates: 명시적 청산일(purge 용).
+        max_hold: 보유 상한(달력일, purge 용).
+        embargo_days: embargo 달력일 수.
+
+    Returns:
+        ``{"n_folds", "valid", "bent", "rows"}`` — 폴드 수·유효 폴드 수·선별 우위 폴드 수·
+        폴드별 숫자(:class:`~.schemas.FoldDeltaRow`).
+    """
+    nan = float("nan")
+    valid = bent = 0
+    rows: list[FoldDeltaRow] = []
+    for f in folds:
+        fs = fold_slices(entry, feature, value, f, frac, min_train=min_train,
+                         exit_dates=exit_dates, max_hold=max_hold,
+                         embargo_days=embargo_days)
+        if fs is None:
+            rows.append({"fold": f, "theta": nan, "n_base": 0, "n_sel": 0,
+                         "base": None, "sel": None, "delta_expR": nan})
+            continue
+        theta, base, sel = fs
+        b = rdist(base)
+        if len(sel) < min_sel:
+            rows.append({"fold": f, "theta": float(theta), "n_base": len(base),
+                         "n_sel": len(sel), "base": b, "sel": None, "delta_expR": nan})
+            continue
+        valid += 1
+        s = rdist(sel)
+        bent += int(s["expR"] > b["expR"])
+        rows.append({"fold": f, "theta": float(theta), "n_base": len(base), "n_sel": len(sel),
+                     "base": b, "sel": s, "delta_expR": float(s["expR"] - b["expR"])})
+    return {"n_folds": len(rows), "valid": valid, "bent": bent, "rows": rows}

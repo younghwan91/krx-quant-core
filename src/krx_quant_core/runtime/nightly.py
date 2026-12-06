@@ -15,6 +15,8 @@
 
 로그는 ``<out>/<date>/<repo>-<job>.log``, 요약은 ``<out>/<date>/<repo>.json``
 (``name, rc, secs, timed_out, skipped``) 에 남는다. ``out`` 기본값은 ``~/.kqc/nightly``.
+``--only`` 로 job 하나만 다시 돌리면 그날 요약의 그 job 행만 바뀐다. 요약은 임시 파일 →
+``os.replace`` 로 써서 읽는 쪽이 반쯤 쓴 파일을 보지 않는다.
 
 **실행 파일 해석.** cron 의 PATH 는 ``/usr/bin:/bin`` 뿐이라 ``uv`` 처럼 ``~/.local/bin`` 에
 있는 명령은 못 찾는다 — daytrade-it 의 job 이 2026-09-23 부터 매일 rc=127 로 조용히 죽어
@@ -29,6 +31,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -36,6 +39,7 @@ import signal
 import subprocess
 import time
 import tomllib
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date
@@ -243,7 +247,8 @@ def run_nightly(
 
     Args:
         repo_root: 소비 레포 루트.
-        only: 이 이름의 job 만 돌린다(``None`` 이면 전부).
+        only: 이 이름의 job 만 돌린다(``None`` 이면 전부). 그날 요약의 다른 job 행은 남기고
+            이 job 의 행만 바꾼다.
         dry_run: 실행하지 않고 ``skipped="dry-run"`` 으로 적는다.
         out_root: 로그·요약 루트(``None`` 이면 ``~/.kqc/nightly``).
         today: 기준 날짜(``None`` 이면 KST 오늘).
@@ -292,11 +297,66 @@ def run_nightly(
         results.append(_run_one(job, repo_root=repo_root, log_path=log_path))
 
     summary_path = date_dir / f"{repo_name}.json"
-    summary_path.write_text(
-        json.dumps([asdict(r) for r in results], ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    rows = [asdict(r) for r in results]
+    if only is not None:
+        # --only 는 job 하나만 돈다 — 그날 다른 job 의 행을 지우면 안 된다(AUDIT L7).
+        rows = _merge_summary(summary_path, rows)
+    _write_atomic(summary_path, json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
     return results
+
+
+def _merge_summary(path: Path, new_rows: list[dict]) -> list[dict]:
+    """그날 요약의 기존 행에 새 행을 합친다.
+
+    같은 job 이름은 제자리에서 바꾸고, 없던 것은 뒤에 붙인다.
+
+    기존 파일이 없거나 읽을 수 없으면(깨진 JSON·list 아님) 새 행만 돌려준다(예전 동작).
+
+    Args:
+        path: 그날 요약 JSON 경로.
+        new_rows: 이번에 돈 job 들의 행.
+
+    Returns:
+        합친 행 목록.
+    """
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return new_rows
+    if not isinstance(old, list):
+        return new_rows
+    by_name = {row["name"]: row for row in new_rows}
+    merged: list[dict] = []
+    for row in old:
+        name = row.get("name") if isinstance(row, dict) else None
+        if name in by_name:
+            merged.append(by_name.pop(name))
+        else:
+            merged.append(row)
+    merged.extend(r for r in new_rows if r["name"] in by_name)
+    return merged
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """같은 폴더의 임시 파일에 쓰고 ``os.replace`` 로 바꿔 끼운다.
+
+    읽는 쪽(``kqc nightly status``)이 반쯤 쓴 파일을 보지 않는다.
+
+    Args:
+        path: 쓸 파일 경로.
+        text: 파일 내용.
+    """
+    # mkstemp 은 0600 으로 만든다 — 보통 open 으로 써야 권한이 예전 write_text 와
+    # 같다(umask 그대로).
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with tmp.open("x", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 @dataclass

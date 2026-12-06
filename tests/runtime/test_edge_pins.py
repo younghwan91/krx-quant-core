@@ -101,3 +101,42 @@ def test_format_table_empty_and_not_a_dependency():
     assert len(text.splitlines()) == 2
     text, behind = pins.format_table([pins.Pin("x", None, None)], current="1.2.3")
     assert behind == 0 and "not a dependency" in text
+
+
+@pytest.mark.parametrize(
+    "dep",
+    [
+        "krx-quant-core-tools==1.0",
+        "krx_quant_core_extra>=2",
+        "krx-quant-core.x==1",
+        "krx-quant-corex",
+    ],
+)
+def test_other_package_with_same_prefix_is_not_this_package(tmp_path, dep):
+    """이름 경계(AUDIT L9) — 접두가 같은 다른 패키지를 이 패키지 핀으로 읽지 않는다."""
+    d = _write(tmp_path / "r", f'[project]\nname = "r"\ndependencies = ["{dep}"]\n')
+    assert pins.read_pin(d).requirement is None
+
+
+def test_prefixed_package_listed_before_real_pin_is_skipped(tmp_path):
+    d = _write(
+        tmp_path / "r",
+        '[project]\nname = "r"\n'
+        'dependencies = ["krx-quant-core-tools==1.0", "krx-quant-core[fast]==0.9.0"]\n',
+    )
+    assert pins.read_pin(d).requirement == "==0.9.0"
+
+
+@pytest.mark.parametrize(
+    ("dep", "spec"),
+    [
+        ("krx-quant-core==0.9.0", "==0.9.0"),
+        ("krx_quant_core ==0.9.0", "==0.9.0"),
+        ("krx-quant-core[fast,db]==0.9.0", "==0.9.0"),
+        ("krx-quant-core>=0.8; python_version >= '3.11'", ">=0.8"),
+        ("krx-quant-core @ git+https://example.invalid/x@v0.9.0", "@ git+https://example.invalid/x@v0.9.0"),
+    ],
+)
+def test_real_pin_forms_still_parse(tmp_path, dep, spec):
+    d = _write(tmp_path / "r", f'[project]\nname = "r"\ndependencies = ["{dep}"]\n')
+    assert pins.read_pin(d).requirement == spec
