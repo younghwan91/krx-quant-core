@@ -32,11 +32,13 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import multiprocessing
 import os
 import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
+from multiprocessing.context import BaseContext
 from pathlib import Path
 from typing import Any
 
@@ -298,6 +300,7 @@ def run_sweep(
     seed: int = 0,
     allow_dirty: bool = False,
     trials_dir: Path | str | None = None,
+    mp_context: str | BaseContext | None = None,
 ) -> SweepResult:
     """``configs`` 를 (병렬로) 돌리고 결과를 ``SweepResult`` 로 묶는다.
 
@@ -322,6 +325,12 @@ def run_sweep(
         seed: run 기록에 쓰는 시드.
         allow_dirty: 작업 트리가 더러워도 실행을 허용할지.
         trials_dir: 시행 원장 디렉터리. ``None`` 이면 기본 위치.
+        mp_context: 워커 시작 방식 — ``"spawn"``·``"forkserver"``·``"fork"`` 또는
+            ``multiprocessing`` 컨텍스트. ``None``(기본)은 예전처럼 ``ProcessPoolExecutor`` 기본값
+            (리눅스 3.13 이하는 ``fork``)이다. 부모가 numba 스레드·BLAS·DB 연결을 쥔 뒤라면
+            ``"spawn"`` 을 권한다(``EvoPool`` 과 같다 — ``fork`` 는 교착할 수 있고 3.12+ 는
+            경고한다, 감사 L8). ``spawn`` 은 objective 가 모듈 최상위 함수이고 그 모듈을 다시
+            import 할 수 있어야 한다(스크립트면 ``if __name__ == "__main__":`` 가드).
 
     Returns:
         config 별 행 프레임·원장 시행 수·config 키를 담은 :class:`SweepResult`.
@@ -330,6 +339,7 @@ def run_sweep(
     configs = list(configs)
     if n_jobs is None:
         n_jobs = _default_n_jobs()
+    ctx = multiprocessing.get_context(mp_context) if isinstance(mp_context, str) else mp_context
     logs_dir = resolve_trials_dir(repo_root, trials_dir)
     cache_dir = None
     # dirty 트리면 캐시를 읽지도 쓰지도 않는다 — 모듈 docstring 참고.
@@ -359,7 +369,7 @@ def run_sweep(
                 for cfg in configs
             ]
         else:
-            with ProcessPoolExecutor(max_workers=n_jobs) as pool:
+            with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
                 futures = [
                     pool.submit(
                         _run_one, objective, cfg, git_sha=git_sha, data=data, cache_dir=cache_dir

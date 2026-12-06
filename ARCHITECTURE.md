@@ -280,7 +280,7 @@ SQL 은 패키지 안에서만 조립하고 값은 `sql_literal` 로 검증해 �
 
 | 경로 | 쓰는 곳 | 내용 |
 |---|---|---|
-| `$KQC_DATA` 또는 `~/.kqc/data/<dataset>/v<ver>/<key>/` | `data.store.ColumnStore` | 열마다 `.npy` + `meta.json`, 쓰기는 임시파일 → `os.replace`, `flock` 직렬화. dataset = `ticks`·`quotes`·`minute_bars`·`daily_bars(_adjusted)`·`calendar` |
+| `$KQC_DATA` 또는 `~/.kqc/data/<dataset>/v<ver>/<key>/` | `data.store.ColumnStore` | 열마다 `.npy` + `meta.json`, 쓰기는 임시파일 → `os.replace`, `flock` 직렬화. dataset = `ticks`·`quotes`·`minute_bars`·`daily_bars(_adjusted)`·`calendar`·`regular_session`(옵트인) |
 | `$KQC_CACHE` 또는 `~/.kqc/cache/<label>/` | `research.sweep.run_sweep` | config 결과 캐시(키 = git sha·DataSpec·objective·config). dirty 트리면 끔 |
 | `<KQC_RUNS_ROOT 또는 repo_root>/research/runs/<label>/` | `runtime.runs`, `runtime.oos`, `stats.trials` | `RUNS.jsonl`, `TRIALS.jsonl`, `OOS.json`, `PREREG.lock`, `FINAL.lock` |
 | `~/.kqc/nightly/<date>/` | `runtime.nightly` | `<repo>-<job>.log`, `<repo>.json` |
