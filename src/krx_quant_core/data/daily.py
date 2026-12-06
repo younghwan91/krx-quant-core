@@ -37,7 +37,7 @@ import math
 import shutil
 import time
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
@@ -478,7 +478,7 @@ def _round_tick(price: Any, etf: Any = False) -> NDArray[np.float64]:
     return np.round(p / t) * t
 
 
-def _equity_codes(conn: Any, codes: Sequence[str]) -> set[str]:
+def _equity_codes(conn: Any, codes: Iterable[Any]) -> set[str]:
     """``codes`` 중 주식 마스터·폐지 목록(:data:`_EQUITY_TABLES`)에 있는 코드.
 
     나머지는 ETF·ETN 으로 본다 — ``stocks`` 는 주식(KOSPI·KOSDAQ)만 담고 ETF·ETN 이 없다
@@ -540,7 +540,7 @@ def _ca_events(
 
 
 def _snap_retro(
-    obs: Any, codes: Sequence[str], days: Any, events: dict[str, tuple[NDArray[Any], NDArray[Any]]]
+    obs: Any, codes: Any, days: Any, events: dict[str, tuple[NDArray[Any], NDArray[Any]]]
 ) -> NDArray[np.float64]:
     """관측 배율(원천 값 / 원주가)을 원천이 소급 반영했을 수 있는 배율로 맞춘다.
 
@@ -1436,7 +1436,7 @@ def daily_panel(
         # 정렬 안 됐거나 (code, date) 중복 — 첫 행을 남기고 정렬한다.
         _, first = np.unique(key, return_index=True)
         ci, day = ci[first], day[first]
-        rows = first
+        rows: NDArray[np.intp] | slice = first
     else:
         rows = slice(None)
     used, ci = np.unique(ci, return_inverse=True)

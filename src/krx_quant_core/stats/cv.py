@@ -22,7 +22,7 @@ swing-it ``validation/walkforward.py`` 에서 옮겼다(수치 동일). 원본�
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -431,7 +431,7 @@ def fold_consistency(
         유효 fold 수·선별 우위 fold 수·fold 별 상세를 담은 dict.
     """
     valid = bent = 0
-    rows = []
+    rows: list[dict[str, Any]] = []
     for f in folds:
         fs = fold_slices(entry, feature, value, f, frac, min_train=min_train,
                          exit_dates=exit_dates, max_hold=max_hold,

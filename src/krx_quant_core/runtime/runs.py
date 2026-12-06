@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from krx_quant_core.market.session import now_kst
 from krx_quant_core.stats.trials import config_fingerprint, count_trials, record_trial
@@ -42,7 +42,7 @@ from . import oos, runindex
 from .gitstate import git_dirty, git_head, label_dir, resolve_trials_dir
 from .host import require_backtest_host
 from .oos import RunRefused
-from .schemas import RunEndRow, RunRecord, RunStartRow
+from .schemas import DataSpecRow, RunEndRow, RunRecord, RunStartRow
 
 __all__ = ["DataSpec", "Run", "RunRefused", "read_runs", "start_run"]
 
@@ -137,7 +137,7 @@ def _append(path: Path, row: RunStartRow | RunEndRow) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
-    runindex.upsert(row)
+    runindex.upsert(cast("dict[str, Any]", row))  # TypedDict 행을 색인의 일반 dict 인자로
 
 
 @contextmanager
@@ -210,7 +210,7 @@ def start_run(
         "dirty": dirty,
         "config": _jsonable(config),
         "fingerprint": config_fingerprint(config),
-        "data": asdict(data) if data is not None else None,
+        "data": cast(DataSpecRow, asdict(data)) if data is not None else None,
         "seed": seed,
         "final": final,
         "n_trials": run.n_trials,
@@ -219,7 +219,8 @@ def start_run(
     }
     _append(path, start_row)
     t0 = time.monotonic()
-    status, error = "ok", None
+    status: Literal["ok", "failed"] = "ok"
+    error: str | None = None
     try:
         yield run
     except BaseException as exc:
@@ -266,7 +267,7 @@ def read_runs(label: str, *, repo_root: Path | str) -> list[RunRecord]:
             continue
         m = merged.setdefault(rid, {"status": None})
         if row.get("event") == "start":
-            m.update({k: v for k, v in row.items() if k != "event"})
+            m.update(cast(RunRecord, {k: v for k, v in row.items() if k != "event"}))
             m["started_at"] = row.get("ts")
         elif row.get("event") == "end":
             m.update(

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -246,7 +246,7 @@ def simulate_exits(
     tt = tick_table or stock_tick_table()
     net, hold, reason, epx, xpx = _simulate(
         secs, b, a, s, h, int(latency),
-        float(strength_drop) if use_stg else np.nan,
+        float(cast(float, strength_drop)) if use_stg else np.nan,  # use_stg 가 None 을 걸렀다
         int(max_hold), float(stop_ticks), float(take_ticks), float(cost),
         tt.bounds, tt.ticks, tt.top,
     )  # fmt: skip

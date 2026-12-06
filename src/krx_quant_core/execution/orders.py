@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
-from typing import ClassVar
+from typing import ClassVar, cast
 
 from .kiwoom_spec import (
     BUY_API_ID,
@@ -241,7 +241,8 @@ class OrderResult:
         Returns:
             주문 로그 레코드(dict).
         """
-        return {
+        # 조건부 ``**`` 펼침은 mypy 가 TypedDict 로 추론하지 못한다 — 키는 OrderRecord 그대로다.
+        return cast(OrderRecord, {
             "ts": (ts or datetime.now()).isoformat(sep=" ", timespec="seconds"),  # naive 로컬 시각
             "side": self.intent.side,
             "code": self.intent.code,
@@ -257,4 +258,4 @@ class OrderResult:
             "return_code": self.return_code,
             # 거부 사유가 있을 때만 — 없으면 키를 넣지 않아 기존 로그 줄은 그대로다.
             **({"return_msg": self.return_msg} if self.return_msg else {}),
-        }
+        })

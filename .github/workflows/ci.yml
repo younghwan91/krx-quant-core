@@ -81,11 +81,9 @@ jobs:
       - run: pytest -q
 
   typecheck:
-    # mypy — 설정은 pyproject [tool.mypy]. 아직 막지 않는다(보고만).
-    # 래칫: 타입 힌트 PR #45 머지 뒤 오류 0 이 되면 아래 continue-on-error 를 지우고
-    # ruleset 필수 체크에 typecheck 를 더한다. 그 전엔 요약의 오류 수가 늘지 않게만 본다.
-    # continue-on-error 는 잡이 아니라 스텝에 둔다: 잡은 초록으로 남고, pre-push 의
-    # ci-local.py 도 스텝 키만 읽어 이 실패로 푸시를 막지 않는다.
+    # mypy — 설정은 pyproject [tool.mypy]. 오류 0 에 닿아 이제 막는 검사다(오류가 하나라도
+    # 있으면 잡이 실패한다). pre-push 의 ci-local.py 도 이 스텝을 돌아 푸시 전에 잡는다.
+    # ruleset 필수 체크에 typecheck 를 더하는 것은 레포 설정에서 따로 한다.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -99,7 +97,6 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pip install mypy==2.4.1
       - name: mypy src/krx_quant_core
-        continue-on-error: true
         run: |
           set +e
           mypy src/krx_quant_core > mypy.txt 2>&1

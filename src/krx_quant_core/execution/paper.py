@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Literal, TypeGuard, cast
 
 from krx_quant_core.backtest.fills import FillBasis, limit_buy_filled, limit_sell_filled
 
@@ -38,7 +39,7 @@ from .orders import OrderIntent, OrderResult
 __all__ = ["PaperBroker"]
 
 
-def _is_valid_quote(value: float | None) -> bool:
+def _is_valid_quote(value: float | None) -> TypeGuard[float]:
     """호가/체결가 하나가 "있다"고 볼 수 있나 — 유한하고 0 보다 커야 한다.
 
     호가창이 비었을 때 호출자가 0 을 채워 보낼 수 있다(book 센티널). 0 을 진짜
@@ -228,9 +229,9 @@ class PaperBroker:
             if price is None:
                 continue
 
-            fill = Fill(
-                ord_no=ord_no, code=code, side=intent.side, qty=intent.qty, price=price, ts=ts
-            )
+            # 대기 주문의 side 는 매수·매도뿐이다(취소 기록용 "cancel" 은 대기열에 오지 않는다).
+            side = cast(Literal["buy", "sell"], intent.side)
+            fill = Fill(ord_no=ord_no, code=code, side=side, qty=intent.qty, price=price, ts=ts)
             self._apply_fill(fill)
             fills.append(fill)
             del self._orders[ord_no]

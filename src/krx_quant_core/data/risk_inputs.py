@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -530,8 +530,9 @@ def _load(
     bars = bars[bars["code"].isin(equities)]
     panel = daily_panel(bars, ("close", "trade_value"))
     codes, dates = panel.codes, panel.dates
-    close = panel.array("close")
-    tv = panel.array("trade_value") * TRADE_VALUE_UNIT
+    # daily_panel 기본 dtype 이 float64 다 — array() 의 선언(floating)보다 좁다.
+    close = cast("NDArray[np.float64]", panel.array("close"))
+    tv = cast("NDArray[np.float64]", panel.array("trade_value") * TRADE_VALUE_UNIT)
 
     ret = np.full_like(close, np.nan)
     ret[:, 1:] = close[:, 1:] / close[:, :-1] - 1.0
