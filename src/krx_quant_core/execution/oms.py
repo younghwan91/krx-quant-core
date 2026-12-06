@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -56,6 +57,8 @@ __all__ = [
     "OrderManager",
     "ReconcileReport",
 ]
+
+_log = logging.getLogger(__name__)
 
 
 class AlreadyRunning(RuntimeError):
@@ -390,6 +393,18 @@ class OrderManager:
                 self.unmatched_fills.append(fill)
                 self._log_row({**self._fill_row(fill), "event": "unmatched_fill", "error": str(e)})
                 continue
+            except Exception as e:  # journal I/O 등 — 남은 fill 을 잃지 않게 각각 처리한다
+                # journal 쓰기에서 터졌다면 메모리 장부는 이미 반영됐을 수 있다 — 킬스위치는
+                # 이 fill 손익을 모른다. 이벤트명을 달리 남겨 사람이 reconcile 로 대사한다.
+                self.unmatched_fills.append(fill)
+                self._log_row(
+                    {
+                        **self._fill_row(fill),
+                        "event": "book_apply_failed",
+                        "error": f"{type(e).__name__}: {e}",
+                    }
+                )
+                continue
             if fill.side != "sell":
                 continue
             cum = self._open_realized.get(fill.code, 0.0) + realized
@@ -506,9 +521,17 @@ class OrderManager:
         return managed
 
     def _log_row(self, row: dict[str, object]) -> None:
+        # 주문 로그는 broker.submit **뒤에** 쓴다 — 여기서 예외가 나가면 이미 나간 주문이
+        # 호출부에 "실패"로 보이고, 예외를 재시도로 다루는 데몬이 같은 주문을 두 번 낸다.
+        # sync 안에서는 커서가 이미 넘어간 남은 fill 을 잃는다. 그래서 어떤 실패도 삼키고
+        # 표준 로거에 행 전체를 남긴다. 직렬화는 default=str — 지금 직렬화되는 행은 그대로다.
         if self._order_log is None:
             return
-        self._order_log.parent.mkdir(parents=True, exist_ok=True)
-        with open(self._order_log, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            f.flush()
+        try:
+            line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
+            self._order_log.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._order_log, "a", encoding="utf-8") as f:
+                f.write(line)
+                f.flush()
+        except Exception:
+            _log.error("order_log write failed (%s): %r", self._order_log, row, exc_info=True)

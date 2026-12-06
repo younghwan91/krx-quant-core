@@ -37,11 +37,20 @@ def _ffill_axis1_nb(C: np.ndarray) -> np.ndarray:
     return out
 
 
+#: ``_trailing_adv`` 가 한 번에 nanmean 하는 종목 수. nanmean 은 창 뷰 전체를 복사하므로
+#: 통째로 하면 전 종목 패널에서 N×D×w×8B(≈1.5GB)가 한꺼번에 잡힌다. 128 종목이면 ≈75MB.
+_ADV_ROW_CHUNK = 128
+
+
 def _trailing_adv(V: np.ndarray, nD: int, adv_window: int, like: np.ndarray) -> np.ndarray:
     adv = np.full_like(like, np.nan)
     if adv_window > 0 and nD > adv_window:
-        w = sliding_window_view(V[:, : nD - 1], adv_window, axis=1)
-        adv[:, adv_window:nD] = np.nanmean(w, axis=2)
+        # 행(종목)마다 독립인 축소라 행 단위로 나눠도 합산 순서가 같다 — 결과는 비트 동일.
+        src = V[:, : nD - 1]
+        for r0 in range(0, src.shape[0], _ADV_ROW_CHUNK):
+            r1 = r0 + _ADV_ROW_CHUNK
+            w = sliding_window_view(src[r0:r1], adv_window, axis=1)
+            adv[r0:r1, adv_window:nD] = np.nanmean(w, axis=2)
     return adv
 
 
