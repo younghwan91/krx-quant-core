@@ -303,7 +303,4 @@ Design specs live in `docs/superpowers/specs/` (rationale per module), and imple
 
 ## Roadmap
 
-- Verify `poll_fills` (`ka10076`) and `open_orders` buy/sell discriminator fields via live paper-account calls; keep `fills_verified=False` until then.
-- Persist `OrderManager` state across restarts (`own_orders`, partial-exit cumulative PnL, kill-switch state) and resolve the `execution.Trade` / `backtest.Trade` naming collision.
-- Continue calibrating `backtest.lob.queue` against live order fills; add ETF tick-size table once canonicalized in `kiwoom-client`.
-- Migrate consumer repos' live execution and data paths onto core incrementally as numerical parity is proven.
+Remaining work (P1–P3 priorities, rationale, done criteria) and architecture directions live in one place: [ROADMAP.md](../ROADMAP.md) (Korean). That includes the conditions for lifting `fills_verified=False`, `OrderManager` restart restore, queue-model calibration and the order of consumer migration.

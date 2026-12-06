@@ -339,7 +339,5 @@ CI 는 3.11~3.13 × `[dev,fast]` 와 numba 없는 `[dev]` 를 따로 돈다 — 
 
 ## 로드맵
 
-- `poll_fills`(`ka10076`)·`open_orders` 판별 필드의 모의계좌 실호출 확인. 그 전까지 `fills_verified=False`.
-- `OrderManager` 재시작 복원(`own_orders`·분할 청산 누적·킬 상태), `execution.Trade`/`backtest.Trade` 이름 충돌 정리.
-- 대기열 모델(`backtest.lob.queue`)을 실주문 체결로 계속 보정. ETF 호가단위는 kiwoom-client 정본 추가 대기.
-- 소비 레포의 실주문·데이터 경로를 코어로 갈아타는 것은 수치 동일성 증명이 끝난 부분부터 단계적으로.
+남은 작업의 우선순위(P1~P3), 근거, 완료 기준, 아키텍처 확장 방향은 [ROADMAP.md](../ROADMAP.md) 한곳에 둔다.
+`fills_verified=False` 해제 조건, `OrderManager` 재시작 복원, 대기열 모델 보정, 소비 레포 이전 순서도 거기 있다.

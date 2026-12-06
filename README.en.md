@@ -163,7 +163,8 @@ Four design principles govern the core: **numerical parity** on migration agains
 
 | Doc | Contents |
 |---|---|
-| [Reference Guide](docs/guide.en.md) | Price limits check, tax schedule, run ledger & OOS lock, live safety rules, LOB fill assumptions, edge evaluation axes, data layer, search & evolution, development, roadmap |
+| [Reference Guide](docs/guide.en.md) | Price limits check, tax schedule, run ledger & OOS lock, live safety rules, LOB fill assumptions, edge evaluation axes, data layer, search & evolution, development |
+| [Roadmap](ROADMAP.md) (Korean) | Remaining work by priority (P1–P3), rationale, done criteria and architecture directions |
 | [Architecture](ARCHITECTURE.md) | Directory layout, data flow, module dependency graph, external API/DB/env spec (Korean) |
 | [Static Audit](AUDIT_MASTER.md) | Known defects, performance and operational risks, prioritized patch roadmap (Korean) |
 | [Design Specs](docs/superpowers/specs/) | Rationale and design decisions per module |
