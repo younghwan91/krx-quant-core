@@ -41,7 +41,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | M7 | Medium | `_asof_shares`·`_ttm_panel` 이 행마다 남은 꼬리 전체를 다시 쓴다 | `data/risk_inputs.py:153-168, 286-299` | 없음(비트 동일) | **반영** |
 | M8 | Medium | `matched_control` 이 거래마다 층 후보 배열 전체를 복사한다 | `stats/matched_null.py:56-64` | 없음(같은 시드 같은 표본) | **반영** |
 | M9 | Medium | `_snap_retro` 가 이벤트 없는 행까지 파이썬으로 돈다 | `data/daily.py:397-398` | 없음(비트 동일) | **반영** |
-| M10 | Medium | `session="regular"` 가 거래일마다 캐시 없는 분봉 집계를 날린다 | `data/daily.py:563-564` | 옵트인 캐시 | 제안 |
+| M10 | Medium | `session="regular"` 가 거래일마다 캐시 없는 분봉 집계를 날린다 | `data/daily.py:563-564` | 옵트인 캐시 | **반영(옵트인)** |
 | M11 | Medium | optuna 경로가 CI 에서 한 번도 돌지 않는다 | `.github/workflows/ci.yml:44,55` | 없음 | 제안 |
 | M12 | Medium | kiwoom-client 비공개 속성을 읽는데 핀 상한이 없다 | `market/ticks.py:56-58`, `pyproject.toml` | 없음 | 제안 |
 | M13 | Medium | `stats.cv.fold_consistency` 가 `status`·`bent`(bool) 판정성 키를 돌려준다 | `stats/cv.py` | 없음(새 함수) | **반영(b)** — #56 |
@@ -328,7 +328,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 
 - 위치: `runtime/nightly.py:186, 213-217` — 패치: `--only` 일 때 기존 행과 병합, 임시파일 → `os.replace`.
 
-### L8 [Low·개연] `run_sweep` 이 `fork` 로 워커를 띄운다(`EvoPool` 은 `spawn`)
+### L8 [Low·개연] `run_sweep` 이 `fork` 로 워커를 띄운다(`EvoPool` 은 `spawn`) — 반영(옵트인 `mp_context`, 기본 그대로)
 
 - 위치: `research/sweep.py:254` vs `research/evolve/pool.py:68` — 부모가 numba 스레드·BLAS·psycopg 연결을 쥔 뒤면 교착 위험.
   3.12+ 는 이 경우 `DeprecationWarning`.
@@ -458,16 +458,19 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 +        ed, ef = events[cs[i]]
 ```
 
-### M10 [Medium] 정규장 일봉 복원이 거래일마다 캐시 없는 집계 쿼리를 낸다
+### M10 [Medium] 정규장 일봉 복원이 거래일마다 캐시 없는 집계 쿼리를 낸다 — 반영(옵트인)
 
 - 위치: `data/daily.py:563-564`(`_to_regular` 808 에서) — 하루 ≈0.3s(주석 502-503), 지금 ≈60쿼리(≈18s), 연 ≈75s 증가.
 - 패치(설계, 옵트인): 닫힌 날을 `ColumnStore("regular_session", version=_VERSION)` 에 `day.isoformat()` 키로 캐시, 날짜별 지문
   (`count(*)`, `sum(volume)`)으로 무효화(재수집이 있으므로 지문 없는 캐시는 낡은 값을 굳힌다). 소비 레포 재대조 전까지 기본 끔.
+- 반영(#59): `regular_session_bars(store=)`·`load_daily_bars(session_store=)`, 기본 `False`. 캐시는 그날 전 종목 집계의 COPY CSV
+  바이트(같은 바이트를 같은 파서에 넣어 결과가 같다 — 종목을 고르면 줄을 골라낸다). 지문은 범위 전체에 grouped 쿼리 한 번이고,
+  행 수·거래량에 거래대금·OHLC 정수 합을 더했다(가격만 고친 재수집도 보이게). Postgres 연결에서만 쓴다.
 
 ### L10 [Low] `fetch_frame` 이 COPY 스트림 전체를 `BytesIO` 에 담은 뒤 파싱(최대 2배 메모리) — `data/db.py:129-140, 159-166` — 반영(psycopg3 는 COPY 청크를 파서에 바로 흘린다. psycopg2 는 `copy_expert` 가 밀어 넣는 방식이라 그대로)
 ### L11 [Low] `intraday._from_db` 가 행마다 `<U6` 코드 배열을 만든다(190만 틱 → 45MB) — `data/intraday.py:278-292`, `cat.codes` 정수로 비교 — 반영(`<U6` 로 자른 범주의 정렬 순위)
-### L12 [Low] `load_daily_bars` 가 캐시 적중에도 연도마다 지문 집계 쿼리 — `data/daily.py:130-143, 240`(의도, 옵트인 `fingerprint_closed_years`)
-### L13 [Low] `runindex._write` 가 행마다 왕복하고 upsert 마다 DDL — `runtime/runindex.py:72-91`, `executemany` + 프로세스당 DDL 한 번
+### L12 [Low] `load_daily_bars` 가 캐시 적중에도 연도마다 지문 집계 쿼리 — `data/daily.py:130-143, 240`(의도, 옵트인 `fingerprint_closed_years`) — 반영(옵트인, 기본 `True` 그대로)
+### L13 [Low] `runindex._write` 가 행마다 왕복하고 upsert 마다 DDL — `runtime/runindex.py:72-91`, `executemany` + 프로세스당 DDL 한 번 — 반영(DSN 별 한 번, 실패하면 다음에 다시)
 ### L14 [Low] 거래일 달력 메모·디스크 캐시가 하루 한 항목씩 무한히 는다 — `data/daily.py:938`(`_CAL_MEMO`), `972` — 반영(같은 start 의 "오늘"이 7일 넘게 지난 메모·디스크 키를 지운다)
 
 확인했고 문제없음: OMS `foreign_fills`/`unmatched_fills`(일일 재시작으로 유한), `_fast_stats` 메모(4096 상한), `paired_bootstrap`(32MB 조각),

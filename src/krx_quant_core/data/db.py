@@ -18,12 +18,14 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 import pandas as pd
 
 from .. import config
+
+_T = TypeVar("_T")
 
 __all__ = ["code_list", "connect", "fetch_frame", "is_postgres", "resolve_dsn", "sql_literal"]
 
@@ -264,7 +266,7 @@ class _ChunkReader(io.RawIOBase):
         return n
 
 
-def _read_copy_csv(conn: Any, sql: str, read: Callable[[Any], pd.DataFrame]) -> pd.DataFrame | None:
+def _read_copy_csv(conn: Any, sql: str, read: Callable[[Any], _T]) -> _T | None:
     """``COPY (sql) TO STDOUT`` CSV 를 버퍼에 다 담지 않고 ``read(파일)`` 에 흘린다.
 
     예전에는 스트림 전체를 ``BytesIO`` 에 담은 뒤 파싱해 CSV 바이트와 프레임이 함께 메모리에 있었다
@@ -291,6 +293,93 @@ def _read_copy_csv(conn: Any, sql: str, read: Callable[[Any], pd.DataFrame]) -> 
         return read(io.BufferedReader(_ChunkReader(it, first), buffer_size=1 << 20))
 
 
+def _parse_csv(fh: Any, cols: list[str], dt: Mapping[str, Any]) -> pd.DataFrame:
+    """COPY CSV 를 pandas C 파서로 읽는다(:func:`fetch_frame` Postgres 경로의 파서).
+
+    Args:
+        fh: CSV 바이트 파일.
+        cols: 열 이름.
+        dt: 열별 자료형.
+
+    Returns:
+        파싱한 프레임(시각 열은 아직 문자열).
+    """
+    return pd.read_csv(
+        fh, header=None, names=cols, dtype={c: dt[c] for c in cols if c in dt},
+        engine="c", keep_default_na=False, na_values=[""],
+    )  # fmt: skip
+
+
+def _empty_frame(cols: list[str], dt: Mapping[str, Any]) -> pd.DataFrame:
+    """COPY 결과가 비었을 때의 프레임.
+
+    Args:
+        cols: 열 이름.
+        dt: 열별 자료형(없으면 object).
+
+    Returns:
+        행 없는 프레임.
+    """
+    return pd.DataFrame({c: pd.Series(dtype=dt.get(c, object)) for c in cols})
+
+
+def _parse_timestamps(df: pd.DataFrame, timestamps: Sequence[str]) -> pd.DataFrame:
+    """시각 열을 ISO8601 로 파싱한다(제자리).
+
+    Args:
+        df: 프레임.
+        timestamps: 파싱할 열.
+
+    Returns:
+        같은 프레임.
+    """
+    for c in timestamps:
+        # Postgres 는 소수 초 끝 0 을 지워 "…:02"·"…:02.5" 가 섞여 나온다 — 형식 추론 대신 ISO8601.
+        df[c] = pd.to_datetime(df[c], format="ISO8601")
+    return df
+
+
+def _copy_payload(conn: Any, sql: str) -> bytes:
+    """Postgres ``COPY (sql) TO STDOUT`` CSV 바이트 그대로(캐시에 두고 :func:`_frame_from_csv` 로
+    다시 읽을 때). 결과가 없으면 ``b""``.
+
+    Args:
+        conn: psycopg(3) 또는 psycopg2 연결.
+        sql: 감쌀 ``SELECT`` 문.
+
+    Returns:
+        CSV 바이트.
+    """
+    got = _read_copy_csv(conn, sql, lambda fh: fh.read())
+    return b"" if got is None else bytes(got)
+
+
+def _frame_from_csv(
+    payload: bytes,
+    columns: Sequence[str],
+    *,
+    dtypes: Mapping[str, Any] | None = None,
+    timestamps: Sequence[str] = (),
+) -> pd.DataFrame:
+    """:func:`_copy_payload` 바이트 → :func:`fetch_frame`(Postgres) 과 같은 프레임.
+
+    같은 바이트를 같은 파서에 넣으므로 그 쿼리를 다시 ``fetch_frame`` 한 것과 같다.
+
+    Args:
+        payload: COPY CSV 바이트.
+        columns: 결과 열 이름.
+        dtypes: 열별 자료형.
+        timestamps: ``datetime64`` 로 파싱할 열.
+
+    Returns:
+        프레임(바이트가 비었으면 빈 프레임).
+    """
+    cols = list(columns)
+    dt = dict(dtypes or {})
+    df = _empty_frame(cols, dt) if not payload else _parse_csv(io.BytesIO(payload), cols, dt)
+    return _parse_timestamps(df, timestamps)
+
+
 def fetch_frame(
     conn: Any,
     sql: str,
@@ -314,17 +403,8 @@ def fetch_frame(
     cols = list(columns)
     dt = dict(dtypes or {})
     if is_postgres(conn):
-        got = _read_copy_csv(
-            conn, sql,
-            lambda fh: pd.read_csv(
-                fh, header=None, names=cols, dtype={c: dt[c] for c in cols if c in dt},
-                engine="c", keep_default_na=False, na_values=[""],
-            ),
-        )  # fmt: skip
-        if got is None:
-            df = pd.DataFrame({c: pd.Series(dtype=dt.get(c, object)) for c in cols})
-        else:
-            df = got
+        got = _read_copy_csv(conn, sql, lambda fh: _parse_csv(fh, cols, dt))
+        df = _empty_frame(cols, dt) if got is None else got
     else:
         cur = conn.cursor()
         try:
@@ -336,7 +416,4 @@ def fetch_frame(
         for c, t in dt.items():
             if c in df.columns and c not in timestamps:
                 df[c] = df[c].astype(t)
-    for c in timestamps:
-        # Postgres 는 소수 초 끝 0 을 지워 "…:02"·"…:02.5" 가 섞여 나온다 — 형식 추론 대신 ISO8601.
-        df[c] = pd.to_datetime(df[c], format="ISO8601")
-    return df
+    return _parse_timestamps(df, timestamps)

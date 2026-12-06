@@ -127,3 +127,21 @@ def test_review_cases_2026_10():
         assert e["regular_ok"].all() and e["close"].tolist() == [111880, 113145]
     finally:
         conn.close()
+
+
+def test_regular_session_cache_matches_db(tmp_path):
+    """M10 옵트인 캐시 — 실 DB 에서 켜도 끄도 같은 프레임(전 종목·종목 골라 읽기)."""
+    conn = D.connect()
+    try:
+        st = D.ColumnStore("regular_session", root=tmp_path)
+        a, b = date(2026, 10, 6), date(2026, 10, 8)
+        for codes in (None, ["005930", "000660", "069500"]):
+            off = D.load_daily_bars(a, b, codes=codes, conn=conn, store=False, session="regular")
+            on = D.load_daily_bars(a, b, codes=codes, conn=conn, store=False, session="regular",
+                                   session_store=st)  # fmt: skip
+            assert off.equals(on) and list(off.dtypes) == list(on.dtypes)
+        assert sorted(p.name for p in st.path("x").parent.iterdir()) == [
+            "2026-10-06", "2026-10-07", "2026-10-08"
+        ]
+    finally:
+        conn.close()

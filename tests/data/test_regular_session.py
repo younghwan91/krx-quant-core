@@ -464,3 +464,188 @@ def test_unscale_and_snap_helpers():
     # 사건 이후 날짜에는 그 계수가 후보가 아니다
     late = daily_mod._snap_retro([0.8], ["888888"], np.array(["2026-10-13"], "datetime64[D]"), ev)
     assert np.isnan(late[0])
+
+
+# ── 옵트인 정규장 집계 캐시(감사 M10) ─────────────────────────────────────────────────────
+
+
+class _PgCursor:
+    """sqlite 위의 psycopg(3) 흉내 커서 — COPY 는 CSV 바이트를 행마다 청크로 준다."""
+
+    def __init__(self, pg):
+        self.pg = pg
+        self.rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.pg.log.append(sql)
+        self.rows = self.pg.con.execute(_sqlite_sql(sql)).fetchall()
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+    def close(self):
+        pass
+
+    def copy(self, copy_sql):
+        import csv
+        import io
+        import re
+
+        inner = re.fullmatch(r"COPY \((.*)\) TO STDOUT WITH \(FORMAT csv\)", copy_sql, re.S)[1]
+        self.pg.log.append(inner)
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\n")
+        for row in self.pg.con.execute(_sqlite_sql(inner)).fetchall():
+            w.writerow(["" if v is None else v for v in row])
+        lines = buf.getvalue().encode().splitlines(keepends=True)
+
+        class _Copy:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def __iter__(self):
+                return iter([memoryview(x) for x in lines])
+
+        return _Copy()
+
+
+def _sqlite_sql(sql):
+    return sql.replace("CAST(ts AS date)", "date(ts)").replace("CAST(ts AS time)", "time(ts)")
+
+
+class _PgOverSqlite:
+    """``is_postgres`` 가 참인 연결 — COPY·커서 쿼리를 sqlite 에 돌린다(캐시 경로 시험용)."""
+
+    __module__ = "psycopg.fake"
+
+    def __init__(self, con):
+        self.con = con
+        self.log = []
+
+    def cursor(self):
+        return _PgCursor(self)
+
+    def close(self):
+        pass
+
+
+def _session_queries(pg):
+    return [s for s in pg.log if "GROUP BY code" in s]
+
+
+def _same_frame(a, b):
+    return a.equals(b) and list(a.dtypes) == list(b.dtypes) and list(a.columns) == list(b.columns)
+
+
+@pytest.fixture
+def pg(db, monkeypatch):
+    monkeypatch.setattr(daily_mod, "_today_kst", lambda: date(2026, 12, 1))
+    return _PgOverSqlite(db)
+
+
+@pytest.mark.parametrize("adjusted", [False, True])
+@pytest.mark.parametrize(
+    "codes", [None, ["000660"], ["141414", "888888", "171717"], ["005930", "999999"], ["999999"]]
+)
+def test_regular_cache_on_off_same_result(pg, tmp_path, adjusted, codes):
+    kw = {"adjusted": adjusted, "codes": codes, "conn": pg, "store": False, "session": "regular"}
+    off = D.load_daily_bars(P1, D4, **kw)
+    n_off = len(_session_queries(pg))
+    st = D.ColumnStore("regular_session", root=tmp_path)
+    cold = D.load_daily_bars(P1, D4, session_store=st, **kw)
+    n_cold = len(_session_queries(pg))
+    warm = D.load_daily_bars(P1, D4, session_store=st, **kw)
+    assert _same_frame(off, cold) and _same_frame(off, warm)
+    assert len(_session_queries(pg)) == n_cold  # 데운 뒤에는 집계 쿼리를 내지 않는다
+    # 캐시는 언제나 전 종목 집계(종목 골라 읽어도 code IN 없이)
+    assert all("code IN" not in s for s in _session_queries(pg)[n_off:n_cold])
+
+
+def test_regular_session_bars_cache_matches_and_covers_empty_days(pg, tmp_path):
+    st = D.ColumnStore("regular_session", root=tmp_path)
+    off = D.regular_session_bars(D1, date(2026, 10, 14), conn=pg)
+    on = D.regular_session_bars(D1, date(2026, 10, 14), conn=pg, store=st)
+    again = D.regular_session_bars(D1, date(2026, 10, 14), conn=pg, store=st)
+    assert _same_frame(off, on) and _same_frame(off, again)
+    # 분봉 없는 날(D3·D4·10-14)도 빈 바이트로 캐시된다
+    assert {p.name for p in st.path("x").parent.iterdir()} == {
+        d.isoformat() for d in (D1, D2, D3, D4, date(2026, 10, 14))
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "update minute_bars set close = close + 10 where code = '005930' and ts = '{d} 15:32:00'",
+        "update minute_bars set volume = volume + 1 where code = '111111' and ts = '{d} 09:00:00'",
+        "update minute_bars set high = high + 1 where code = '222222' and ts = '{d} 09:00:00'",
+        "delete from minute_bars where code = '141414' and ts = '{d} 15:30:00'",
+        "insert into minute_bars values ('131313', '{d} 10:00:00', 1, 1, 1, 1, 1, 1.0)",
+    ],
+)
+def test_regular_cache_invalidated_by_recollection(pg, tmp_path, change):
+    st = D.ColumnStore("regular_session", root=tmp_path)
+    kw = {"conn": pg, "store": False, "session": "regular", "adjusted": False}
+    before = D.load_daily_bars(D1, D3, session_store=st, **kw)
+    pg.con.execute(change.format(d=D2.isoformat()))  # D2 분봉 재수집
+    off = D.load_daily_bars(D1, D3, **kw)
+    n = len(_session_queries(pg))
+    on = D.load_daily_bars(D1, D3, session_store=st, **kw)
+    assert _same_frame(off, on)
+    if "close = close" in change or "high = high" in change:
+        assert not _same_frame(before, on)  # 낡은 값을 굳히지 않는다
+    assert len(_session_queries(pg)) == n + 1  # 바뀐 D2 하루만 다시 받는다
+
+
+def test_regular_cache_skips_today_and_later(pg, tmp_path, monkeypatch):
+    monkeypatch.setattr(daily_mod, "_today_kst", lambda: D2)
+    st = D.ColumnStore("regular_session", root=tmp_path)
+    off = D.regular_session_bars(D1, D3, conn=pg)
+    on = D.regular_session_bars(D1, D3, conn=pg, store=st)
+    assert _same_frame(off, on)
+    assert {p.name for p in st.path("x").parent.iterdir()} == {D1.isoformat()}  # 닫힌 날만
+
+
+def test_regular_cache_ignored_for_non_postgres(db, tmp_path):
+    st = D.ColumnStore("regular_session", root=tmp_path)
+    off = D.regular_session_bars(D1, D3, conn=db)
+    on = D.regular_session_bars(D1, D3, conn=db, store=st)
+    assert _same_frame(off, on)
+    assert not st.path("x").parent.exists()
+
+
+def test_regular_cache_default_is_off_and_true_uses_data_root(pg, tmp_path, monkeypatch):
+    monkeypatch.setenv("KQC_DATA", str(tmp_path))
+    D.regular_session_bars(D1, D2, conn=pg)
+    D.load_daily_bars(D1, D2, conn=pg, store=False, session="regular")
+    assert not (tmp_path / "regular_session").exists()  # 기본은 끔
+    assert not any("count(*)" in s and "minute_bars" in s for s in pg.log)  # 지문 쿼리도 없다
+    D.regular_session_bars(D1, D2, conn=pg, store=True)
+    assert sorted(p.name for p in (tmp_path / "regular_session" / "v1").iterdir()) == [
+        D1.isoformat(), D2.isoformat()
+    ]
+
+
+def test_regular_cache_codes_still_validated(pg, tmp_path):
+    st = D.ColumnStore("regular_session", root=tmp_path)
+    with pytest.raises(ValueError):
+        D.regular_session_bars(D1, D2, codes=["bad'code"], conn=pg, store=st)
+
+
+def test_pick_code_lines_refuses_quoted_codes():
+    payload = b'005930,1,2\n"000660",1,2\n'
+    assert daily_mod._pick_code_lines(payload, ["005930"]) is None
+    assert daily_mod._pick_code_lines(b"005930,1\n000660,2\n", ["000660"]) == b"000660,2\n"
+    assert daily_mod._pick_code_lines(b"", ["000660"]) == b""

@@ -302,6 +302,11 @@ bp = D.base_price(date(2026, 10, 12), ["005930"])                 # base 262,000
 limit_up_price(bp.base[0])                                       # 340,500 — 일봉 종가로는 341,500
 ```
 
+`session="regular"` 는 거래일마다 분봉 집계 쿼리를 낸다(하루 ≈0.15s). `session_store=True` 로 옵트인하면 오늘(KST) 전의 닫힌
+날을 `~/.kqc/data/regular_session/` 에 날짜별로 두고, 범위 전체에 한 번 내는 날짜별 분봉 지문(행 수·거래량·거래대금·가격 합)이
+바뀐 날만 다시 받는다 — 결과는 켜도 끄도 같다(simnode 2026-09-14~12-04: 9.5s → 3.4s). 연도 캐시의 지문 쿼리는
+`fingerprint_closed_years=False` 로 지난 해만 건너뛸 수 있다(지난 해의 소급 수정을 못 보므로 분할 직후엔 쓰지 않는다).
+
 `base_price` 는 그날 수급 항등식 → 전일 분봉 마감 봉 → 수급 종가 → `daily_bars_raw` → `daily_bars` 순으로 고르고(`sources=` 로
 바꿀 수 있다), 기준가 재산정일엔 `corporate_actions` 로 조정한다. 어느 원천을 썼는지 `src` 열에 남는다.
 
@@ -322,6 +327,10 @@ res = run_sweep(objective, configs, label="scalp84-sweep", repo_root=ROOT,
                 data=DataSpec("2026-08-24", "2026-09-07", "train"))
 res.frame, res.n_trials, res.best("sharpe")
 ```
+
+워커는 기본(`mp_context=None`)이면 `ProcessPoolExecutor` 기본 시작 방식(리눅스 3.13 이하 `fork`)으로 뜬다. 부모가 numba
+스레드·BLAS·DB 연결을 쥔 뒤라면 `run_sweep(..., mp_context="spawn")` 을 권한다(`EvoPool` 과 같다). `spawn` 은 objective 의 모듈을
+자식이 다시 import 하므로 스크립트면 `if __name__ == "__main__":` 가드가 필요하다.
 
 `research.evolve` 는 세대 진화(세대마다 후보 메뉴 → 폴드별 실제 탐색 → 봉인 구간은 마지막 한 번)의 계산 기계와 절차다.
 전략(표현형·적합도)은 소비 레포 콜백이다. `pip install "krx-quant-core[evo]"`.

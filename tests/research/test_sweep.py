@@ -341,3 +341,49 @@ def test_optuna_search_trials_dir(repo):
     )
     assert result.n_trials == 3
     assert count_trials("opt-td", logs_dir=repo / "research" / "logs") == 3
+
+
+# --- mp_context(감사 L8): 기본은 예전 시작 방식, "spawn" 은 옵트인 ---
+
+
+def test_run_sweep_default_mp_context_is_unchanged(repo, monkeypatch):
+    import krx_quant_core.research.sweep as sweep_mod
+
+    seen = []
+    real = sweep_mod.ProcessPoolExecutor
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sweep_mod, "ProcessPoolExecutor", spy)
+    configs = grid(thr=[0.6, 0.7])
+    run_sweep(objective_ok, configs, label="mp0", repo_root=repo, data=DATA, n_jobs=2)
+    assert seen == [{"max_workers": 2, "mp_context": None}]  # = ProcessPoolExecutor 기본값
+
+
+@pytest.mark.parametrize("ctx", ["spawn", "forkserver"])
+def test_run_sweep_spawn_context_gives_same_frame(repo, ctx):
+    import multiprocessing
+
+    configs = grid(thr=[0.6, 0.7, 0.8])
+    r1 = run_sweep(objective_ok, configs, label=f"mp1-{ctx}", repo_root=repo, data=DATA, n_jobs=1)
+    r2 = run_sweep(
+        objective_ok, configs, label=f"mp2-{ctx}", repo_root=repo, data=DATA, n_jobs=2,
+        mp_context=ctx,
+    )  # fmt: skip
+    r3 = run_sweep(
+        objective_ok, configs, label=f"mp3-{ctx}", repo_root=repo, data=DATA, n_jobs=2,
+        mp_context=multiprocessing.get_context(ctx),
+    )  # fmt: skip
+    cols = ["thr", "score"]
+    assert r1.frame[cols].equals(r2.frame[cols]) and r1.frame[cols].equals(r3.frame[cols])
+
+
+def test_run_sweep_bad_mp_context_fails_before_any_ledger_row(repo):
+    with pytest.raises(ValueError):
+        run_sweep(objective_ok, grid(thr=[0.6, 0.7]), label="mpbad", repo_root=repo, data=DATA,
+                  n_jobs=2, mp_context="threads")  # fmt: skip
+    from krx_quant_core.runtime.gitstate import resolve_trials_dir
+
+    assert count_trials("mpbad", logs_dir=resolve_trials_dir(repo, None)) == 0
