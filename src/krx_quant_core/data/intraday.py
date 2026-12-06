@@ -20,6 +20,7 @@ scalp-it 에 같은 로더가 9벌 있다: ``pd.read_sql`` 로 하루치를 읽�
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -35,8 +36,10 @@ from .db import code_list, connect, fetch_frame, is_postgres, sql_literal
 from .store import ColumnStore
 
 __all__ = [
+    "AFTERMARKET_START",
     "CodeDay",
     "DatasetSpec",
+    "IncompleteDayWarning",
     "MINUTE_BARS",
     "QUOTES",
     "REGULAR_FIRST_BAR",
@@ -51,6 +54,21 @@ __all__ = [
 ]
 
 
+#: KRX 애프터마켓(16:00~20:00 연속매매, ETF·ETN 제외) 첫 거래일. 이날부터 키움 일봉·분봉·수급 종가에
+#: 정규장 뒤 체결이 섞였다. 이전 행은 정규장 값 그대로다(:mod:`.daily` 가 다시 내보낸다).
+AFTERMARKET_START = date(2026, 9, 14)
+
+
+class IncompleteDayWarning(UserWarning):
+    """닫힌 날인데 수집이 끝나지 않은 것으로 보여 캐시하지 않았다.
+
+    기준은 :attr:`DatasetSpec.complete_after`.
+
+    결과는 DB 에서 지금 읽은 그대로다 — 다음 호출이 다시 DB 를 본다. 수집이 정말 그 시각 전에
+    끝나는 날(장 운영 변경 등)이면 :func:`load_day` ``require_complete=False`` 로 예전처럼 캐시한다.
+    """
+
+
 @dataclass(frozen=True)
 class DatasetSpec:
     """장중 테이블 하나의 읽기 규칙. ``columns`` 는 (DB 열, 저장 자료형) — ``code``·``ts`` 제외.
@@ -61,6 +79,10 @@ class DatasetSpec:
         columns: (DB 열, 저장 자료형) 목록.
         order: ``ORDER BY`` 열.
         version: 캐시 스키마 버전.
+        complete_after: 닫힌 날을 **완결**로 볼 마지막 행 시각 — ``(적용 첫날, 시각)`` 목록. 그날에
+            맞는 항목 중 적용 첫날이 가장 늦은 것을 쓴다. 그날의 마지막 행(전 종목 중 가장 늦은
+            ``ts``)이 그 시각보다 이르면 수집이 중간에 끊긴 날로 보고 캐시하지 않는다(감사 D11).
+            비면 검사하지 않는다(행이 하나라도 있으면 캐시 — 예전 동작).
     """
 
     name: str
@@ -68,12 +90,29 @@ class DatasetSpec:
     columns: tuple[tuple[str, str], ...]
     order: tuple[str, ...] = ("code", "ts")
     version: int = 1
+    complete_after: tuple[tuple[date, dtime], ...] = ()
 
     @property
     def names(self) -> tuple[str, ...]:
         """값 열 이름들(``columns`` 순서)."""
         return tuple(c for c, _ in self.columns)
 
+    def complete_sec(self, day: date) -> int | None:
+        """``day`` 를 완결로 볼 마지막 행 시각(자정 기준 초). 기준이 없으면 ``None``.
+
+        Args:
+            day: 그날.
+
+        Returns:
+            :attr:`complete_after` 중 ``day`` 에 맞는 마지막 항목의 초, 없으면 ``None``.
+        """
+        hits = [(d, t) for d, t in self.complete_after if d <= day]
+        return _sec(max(hits)[1]) if hits else None
+
+
+#: 실시간 체결·호가 수집기(scalp-it ``scalp-tick-collect``)는 15:20 에 소켓을 닫는다 — 정상 수집일의
+#: 마지막 행은 15:19 대다. 5분 여유를 둔 15:15 보다 이르면 장중에 끊긴 날로 본다.
+_REALTIME_COMPLETE = ((date.min, dtime(15, 15)),)
 
 TICKS = DatasetSpec(
     "ticks",
@@ -84,6 +123,7 @@ TICKS = DatasetSpec(
         ("best_ask", "int32"),
     ),
     order=("code", "ts", "seq"),
+    complete_after=_REALTIME_COMPLETE,
 )  # fmt: skip
 
 _LV = range(1, 11)
@@ -97,6 +137,7 @@ QUOTES = DatasetSpec(
         + [(f"askqty{i}", "int32") for i in _LV]
         + [("total_bid_qty", "int64"), ("total_ask_qty", "int64")]
     ),
+    complete_after=_REALTIME_COMPLETE,
 )
 
 MINUTE_BARS = DatasetSpec(
@@ -106,6 +147,10 @@ MINUTE_BARS = DatasetSpec(
         ("open", "int32"), ("high", "int32"), ("low", "int32"), ("close", "int32"),
         ("volume", "int64"), ("trade_value", "float64"),
     ),
+    # 정규장 종가 봉(15:30)이 있어야 완결. 애프터마켓일(2026-09-14~)은 T 의 16:00~ 봉을 다음
+    # 거래일 수집 런이 채운다(quant-airflow ``collectors/data_checks.py`` — 2026-10-13 01:30 실측
+    # T 애프터마켓이 평소의 ~13%) — 19:30 뒤 봉이 있어야 완결로 본다(평소 20:00 직전까지 봉이 있다).
+    complete_after=((date.min, dtime(15, 30)), (AFTERMARKET_START, dtime(19, 30))),
 )  # fmt: skip
 
 
@@ -453,6 +498,7 @@ def load_day(
     mmap: bool = True,
     today: date | None = None,
     refresh: bool = False,
+    require_complete: bool = True,
 ) -> CodeDay:
     """``spec`` 테이블의 하루. 닫힌 날이면 캐시(없으면 하루 전체를 한 번 받아 저장)에서 연다.
 
@@ -466,9 +512,14 @@ def load_day(
         mmap: 캐시를 메모리 맵(읽기 전용)으로. ``False`` 면 힙으로 읽는다.
         today: 테스트용 "오늘"(KST).
         refresh: 캐시가 있어도 DB 에서 다시 받아 교체(백필·재수집 뒤).
+        require_complete: 닫힌 날을 캐시하기 전에 :attr:`DatasetSpec.complete_after` 로 수집이
+            끝났는지 본다(기본). ``False`` 면 예전처럼 행이 있으면 캐시한다.
 
     닫힌 날의 캐시는 그 뒤로 DB 를 다시 보지 않는다 — 하루가 백필되거나 재수집되면 ``refresh=True``.
-    행이 0 인 날은 캐시하지 않는다. ``codes=[]`` 는 빈 결과, ``codes="005930"`` 처럼 문자열 하나는
+    행이 0 인 날은 캐시하지 않는다. 마지막 행이 :meth:`DatasetSpec.complete_sec` 보다 이른 날(수집이
+    중간에 끊겼거나 다음 거래일 런이 아직 안 채운 날)도 캐시하지 않고 :class:`IncompleteDayWarning`
+    을 낸다 — 그런 날을 굳히면 나중에 채워진 값을 영영 못 본다(감사 D11). 어느 쪽이든 돌려주는 값은
+    방금 DB 에서 읽은 것이다. ``codes=[]`` 는 빈 결과, ``codes="005930"`` 처럼 문자열 하나는
     ``TypeError``(문자 단위로 돌아 조용히 빈 결과가 되는 걸 막는다).
 
     Returns:
@@ -528,9 +579,53 @@ def load_day(
                 if len(parts["sec"]) == 0:
                     # 빈 날(수집 누락·백필 전)은 캐시하지 않는다 — 나중에 채워지면 보이게.
                     return _wrap(spec, day, parts, want)
+                if require_complete and not _looks_complete(spec, day, parts):
+                    # 부분 수집일도 마찬가지 — 지금 값은 내되 굳히지 않는다(감사 D11).
+                    out = _wrap(spec, day, parts, want)
+                    return out.subset(codes) if codes is not None else out
                 _write_day(cache, key, parts)
     out = _wrap(spec, day, _read_day(cache, key, want, mmap=mmap), want)
     return out.subset(codes) if codes is not None else out
+
+
+def _looks_complete(spec: DatasetSpec, day: date, parts: Mapping[str, Any]) -> bool:
+    """닫힌 날의 하루치가 다 모인 것으로 보이는가. 아니면 :class:`IncompleteDayWarning`.
+
+    기준은 :meth:`DatasetSpec.complete_sec` — 전 종목 중 마지막 행이 그 시각 이상이어야 한다.
+
+    Args:
+        spec: 데이터셋 규칙.
+        day: 그날.
+        parts: :func:`_from_db` 결과(행이 하나 이상).
+
+    Returns:
+        캐시해도 되면 ``True``.
+    """
+    need = spec.complete_sec(day)
+    if need is None:
+        return True
+    last = int(np.max(parts["sec"]))
+    if last >= need:
+        return True
+    warnings.warn(
+        f"{spec.name} {day}: last row {_hms(last)} is before {_hms(need)} — looks partially "
+        f"collected; not caching it (reads go to the DB until it fills in)",
+        IncompleteDayWarning,
+        stacklevel=3,
+    )
+    return False
+
+
+def _hms(sec: int) -> str:
+    """자정 기준 초 → ``HH:MM:SS``.
+
+    Args:
+        sec: 자정부터의 초.
+
+    Returns:
+        ``HH:MM:SS`` 문자열.
+    """
+    return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
 
 
 def _empty(spec: DatasetSpec) -> dict[str, Any]:
@@ -566,7 +661,7 @@ def _write_day(cache: ColumnStore, key: str, parts: Mapping[str, Any]) -> None:
 
 
 def _read_day(cache: ColumnStore, key: str, want: Sequence[str], *, mmap: bool) -> dict[str, Any]:
-    """캐시에서 하루치를 읽는다(``codes``·``ptr`` 는 힙, 나머지는 ``mmap`` 에 따라).
+    """캐시에서 하루치를 한 세대에서 읽는다(``codes``·``ptr`` 는 힙, 나머지는 ``mmap`` 에 따라).
 
     Args:
         cache: 캐시 저장소.
@@ -577,9 +672,8 @@ def _read_day(cache: ColumnStore, key: str, want: Sequence[str], *, mmap: bool) 
     Returns:
         ``codes``·``ptr``·``sec``·``want`` 배열.
     """
-    out = cache.read(key, ["codes", "ptr"], mmap=False)
-    out.update(cache.read(key, ["sec", *want], mmap=mmap))
-    return out
+    # 한 호출로 — ptr 와 행 열이 같은 세대에서 와야 종목 경계가 맞는다(감사 D9).
+    return cache.read(key, ["sec", *want], mmap=mmap, heap=("codes", "ptr"))
 
 
 def load_ticks(day: date, **kwargs: Any) -> CodeDay:
