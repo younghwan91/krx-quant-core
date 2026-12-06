@@ -156,7 +156,8 @@ def start_run(
 
     ``trials_dir`` 는 시행 원장 폴더(기본 ``research/runs``). 이미 다른 곳(예 swing-it
     ``research/logs``)에 원장을 쌓아 온 레포는 그 경로를 넘겨야 DSR 의 N 이 이어진다.
-    상대경로는 ``repo_root`` 기준.
+    상대경로는 기록 루트(``KQC_RUNS_ROOT`` 또는 ``repo_root``) 기준
+    (:func:`~.gitstate.resolve_trials_dir`).
 
     Args:
         label: 실행 label.

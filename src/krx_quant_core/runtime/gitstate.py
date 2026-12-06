@@ -101,9 +101,20 @@ def runs_root(repo_root: Path | str) -> Path:
     Returns:
         ``<기록 루트>/research/runs`` 경로.
     """
+    return _records_base(repo_root) / "research" / "runs"
+
+
+def _records_base(repo_root: Path | str) -> Path:
+    """기록 루트 — ``KQC_RUNS_ROOT`` 가 있으면 그 경로, 없으면 ``repo_root``.
+
+    Args:
+        repo_root: 레포 루트.
+
+    Returns:
+        기록 루트 경로.
+    """
     # 빈 문자열이면 repo_root 로 돌아간다. ``~`` 는 확장하지 않는다(예전 그대로).
-    base = config.runs_root_override() or str(repo_root)
-    return Path(base) / "research" / "runs"
+    return Path(config.runs_root_override() or str(repo_root))
 
 
 def label_dir(repo_root: Path | str, label: str) -> Path:
@@ -126,9 +137,14 @@ def resolve_trials_dir(repo_root: Path | str, trials_dir: Path | str | None) -> 
     적어야 ``count_trials`` 가 스윕 config 를 본다. 계산이 두 군데서 갈라지면 N 이
     조용히 틀어진다 — 그래서 한 곳에만 둔다.
 
+    상대 경로는 :func:`runs_root` 와 같은 기록 루트(``KQC_RUNS_ROOT`` 또는 ``repo_root``) 기준으로
+    푼다. ``kqc run`` 은 일회용 worktree 에서 돌면서 ``KQC_RUNS_ROOT`` 로 원래 체크아웃을 넘긴다 —
+    상대 경로를 ``repo_root`` 기준으로 풀면 원장이 worktree 에 쌓였다가 사라져 DSR 의 N 이 준다
+    (AUDIT D14). 변수가 없으면 기록 루트가 곧 ``repo_root`` 라 경로가 예전과 같다.
+
     Args:
         repo_root: 레포 루트.
-        trials_dir: 원장 폴더. ``None`` 이면 :func:`runs_root`, 상대 경로면 ``repo_root`` 기준.
+        trials_dir: 원장 폴더. ``None`` 이면 :func:`runs_root`, 상대 경로면 기록 루트 기준.
 
     Returns:
         시행 원장 폴더 경로.
@@ -137,5 +153,5 @@ def resolve_trials_dir(repo_root: Path | str, trials_dir: Path | str | None) -> 
         return runs_root(repo_root)
     d = Path(trials_dir)
     if not d.is_absolute():
-        d = Path(repo_root) / d
+        d = _records_base(repo_root) / d
     return d

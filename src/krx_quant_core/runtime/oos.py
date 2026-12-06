@@ -10,12 +10,21 @@
 규칙(:func:`check`): 정의 없음·안 겹침 → 통과. 겹침 + 비final → :class:`OOSLocked`.
 겹침 + final → PREREG 잠금 있고 문서 해시 그대로이고 FINAL 없음일 때만 통과, 통과 즉시 FINAL 작성.
 구간 경계일은 겹침으로 친다(양끝 포함).
+
+정의 없음 + final 은 지금은 통과하되 :class:`OOSUndefinedWarning` 을 낸다(AUDIT D15).
+label 오타 하나로 최종 평가가 사전등록 확인 없이 몇 번이든 도는 구멍이라,
+**다음 minor 릴리스(v0.11.0)에서 거부**(:class:`RunRefused`)로 바꾼다. 경고를 한 릴리스
+먼저 내는 건 지금 통과하는 소비 레포 실행을 바로 깨지 않기 위해서다.
+
+잠금 파일(``OOS.json``·``PREREG.lock``·``FINAL.lock``)은 ``O_EXCL`` 로 만든다 — 동시에 두 실행이
+만들려 해도 하나만 이기고 다른 하나는 :class:`RunRefused` 다(AUDIT L6).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from datetime import date
 from pathlib import Path
 
@@ -24,7 +33,15 @@ from krx_quant_core.market.session import now_kst
 from .gitstate import git_head, label_dir
 from .schemas import FinalLock, OOSDefinition, PreregLock
 
-__all__ = ["OOSLocked", "RunRefused", "check", "define_oos", "lock_prereg", "read_oos"]
+__all__ = [
+    "OOSLocked",
+    "OOSUndefinedWarning",
+    "RunRefused",
+    "check",
+    "define_oos",
+    "lock_prereg",
+    "read_oos",
+]
 
 
 class RunRefused(RuntimeError):
@@ -33,6 +50,13 @@ class RunRefused(RuntimeError):
 
 class OOSLocked(RunRefused):
     """잠긴 OOS 구간을 최종 평가가 아닌 실행이 읽으려 했다."""
+
+
+class OOSUndefinedWarning(FutureWarning):
+    """OOS 정의가 없는 label 로 최종 평가(``final=True``)를 돌렸다.
+
+    지금은 경고만 한다. v0.11.0 부터 같은 호출은 :class:`RunRefused` 로 거부된다.
+    """
 
 
 def _write_new(path: Path, payload: OOSDefinition | PreregLock | FinalLock, what: str) -> Path:
@@ -49,12 +73,15 @@ def _write_new(path: Path, payload: OOSDefinition | PreregLock | FinalLock, what
     Raises:
         RunRefused: 파일이 이미 있을 때.
     """
-    if path.exists():
-        raise RunRefused(f"{what} already exists: {path} — it cannot be redefined")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
+    # 확인-후-쓰기(exists → write_text)는 동시 실행 둘이 모두 통과한다. "x" 는 O_CREAT|O_EXCL —
+    # 커널이 하나만 이기게 한다. 이긴 쪽이 쓰는 바이트는 예전 write_text 와 같다.
+    try:
+        with path.open("x", encoding="utf-8") as fh:
+            fh.write(text)
+    except FileExistsError:
+        raise RunRefused(f"{what} already exists: {path} — it cannot be redefined") from None
     return path
 
 
@@ -174,10 +201,23 @@ def check(
 
     Raises:
         OOSLocked: 잠긴 OOS 와 겹치는데 최종 평가가 아닐 때.
-        RunRefused: 최종 평가인데 ``PREREG.lock`` 이 없거나 문서가 바뀌었거나 없을 때.
+        RunRefused: 최종 평가인데 ``PREREG.lock`` 이 없거나 문서가 바뀌었거나 없을 때,
+            또는 다른 실행이 먼저 ``FINAL.lock`` 을 만들었을 때.
+
+    Warns:
+        OOSUndefinedWarning: ``final=True`` 인데 label 에 OOS 정의가 없을 때(v0.11.0 부터 거부).
     """
     spec = read_oos(label, repo_root=repo_root)
     if spec is None:
+        if final:
+            warnings.warn(
+                f"{label}: final=True but no OOS definition (OOS.json) for this label — "
+                "the preregistration lock is not checked and nothing stops a second final run. "
+                "Define it with `kqc oos define` (typo in the label?). "
+                "From krx-quant-core v0.11.0 this is refused with RunRefused.",
+                OOSUndefinedWarning,
+                stacklevel=2,
+            )
         return
     s, e = date.fromisoformat(start), date.fromisoformat(end)
     os_, oe = date.fromisoformat(spec["start"]), date.fromisoformat(spec["end"])
