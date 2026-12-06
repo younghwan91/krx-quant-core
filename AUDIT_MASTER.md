@@ -658,4 +658,4 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | D14 | `runtime/gitstate.py:80-83` | 상대경로 `trials_dir` 가 `KQC_RUNS_ROOT` 를 무시 — `kqc run` 일회용 worktree 에 원장이 쌓여 DSR 의 N 이 준다 — **반영(#56)** |
 | D15 | `runtime/oos.py:106-108` | OOS 정의가 없는 label(오타)이면 `final=True` 가 사전등록 확인 없이 몇 번이든 통과한다 — **#56 에서 경고(`OOSUndefinedWarning`), v0.11.0 에서 거부** |
 | D16 | `risk/killswitch.py:103` | 과거 날짜 입력에도 일일 상태를 리셋해 같은 날의 킬이 풀릴 수 있다 — **반영**(#50, 기본 동작으로 과거 날짜 무시) |
-| D17 | `market/codes.py:57-68` | float 입력 `5930.0` → `"059300"`(M5 부수 항목과 같은 뿌리) — 보유종목 차단에서 원래 종목이 빠진다 |
+| D17 | `market/codes.py:57-68` | float 입력 `5930.0` → `"059300"`(M5 부수 항목과 같은 뿌리) — 보유종목 차단에서 원래 종목이 빠진다. **반영**: 정수값 float·`"5930.0"` 은 소수부를 떼고 정규화 |
