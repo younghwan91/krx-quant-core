@@ -33,15 +33,17 @@ scalp-it·daytrade-it 데몬이 실계좌(``KiwoomBroker``)나 모의(``PaperBro
 from __future__ import annotations
 
 import fcntl
+import functools
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Literal
+from typing import Concatenate, Literal, ParamSpec, TypeVar
 
 from ..market.session import now_kst
 from ..risk.killswitch import KillSwitch
@@ -49,6 +51,7 @@ from .book import PositionBook
 from .broker import Broker
 from .events import Fill, OrderStatus, normalize_ord_no
 from .guards import OrderGuard
+from .kiwoom_spec import InvalidOrderBody
 from .orders import OrderIntent, OrderResult
 from .schemas import FillLogRow, OrderLogLine, OrderLogRow
 
@@ -61,6 +64,29 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _locked(
+    fn: Callable[Concatenate[OrderManager, _P], _R],
+) -> Callable[Concatenate[OrderManager, _P], _R]:
+    """``OrderManager`` 공개 메서드를 매니저 잠금(``_lock``) 안에서 돌린다.
+
+    Args:
+        fn: 감쌀 메서드.
+
+    Returns:
+        같은 시그니처로 잠금을 잡고 부르는 메서드.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(self: OrderManager, /, *args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with self._lock:
+            return fn(self, *args, **kwargs)
+
+    return wrapper
 
 
 class AlreadyRunning(RuntimeError):
@@ -259,6 +285,19 @@ class OrderManager:
       (청산은 막지 않는다는 원칙과 충돌 — AUDIT_MASTER H5). 켜기 전에 재시작 때 이전 세션의
       주문번호를 :attr:`own_orders` 에 되살려야 한다 — 비어 있으면 재시작 전에 걸어 둔 내
       매도를 예약하지 못해 같은 포지션을 두 번 청산 주문할 수 있다.
+    - ``invalid_body_blocked``: 브로커가 POST 전에 :class:`~.kiwoom_spec.InvalidOrderBody`
+      (바디가 공식 필드 표와 안 맞음)를 올리면 ``UNKNOWN`` 대신 ``BLOCKED``(사유
+      ``invalid_body: …``)로 매기고 일일 횟수를 쓰지 않는다(``count_rejected`` 면 가드 통과 때
+      이미 센 1건은 그대로다). 취소도 같은 예외면 ``BLOCKED``. 다른 예외는 지금처럼 ``UNKNOWN``.
+      기본 ``False`` 는 지금 동작 — 이 예외도 "나갔는지 모름"으로 보고 센다(AUDIT_MASTER L5).
+
+    **스레드.** :meth:`buy`·:meth:`sell`·:meth:`cancel`·:meth:`sync`·:meth:`reconcile` 은
+    매니저 하나의 재진입 잠금(``threading.RLock``)으로 직렬화된다. 웹소켓 스레드의 ``buy`` 와
+    타이머 스레드의 ``sync`` 가 겹쳐도 (1) 제출 응답을 받아 :attr:`own_orders` 에 넣기 전에
+    그 체결을 조회해 ``foreign_fills`` 로 흘리거나 (2) 두 ``sync`` 가 같은 누적 체결을 읽어 한
+    체결을 두 번 반영하지 않는다(AUDIT_MASTER M1). 잠금은 순서만 정한다 — 재시도·재제출은
+    없다. 대가로 제출이 진행 중이면 조회가 그 한 번(~100ms)을 기다린다. 장부·킬스위치를
+    매니저 밖에서 따로 고치는 코드는 이 잠금 밖이다.
 
     Attributes:
         broker: 주문을 낼 브로커.
@@ -282,6 +321,7 @@ class OrderManager:
         count_rejected: 가드 통과 시점에 횟수를 셀지(거부돼도 센다).
         loss_eps: 손실 판정 임계값(``cum < -loss_eps`` 이면 손실).
         exit_reserve_own_only: 보유를 장부로 셀 때 청산 예약에서 내 매도 잔량만 뺄지.
+        invalid_body_blocked: POST 전 ``InvalidOrderBody`` 를 UNKNOWN 대신 BLOCKED 로 매길지.
     """
 
     def __init__(
@@ -299,6 +339,7 @@ class OrderManager:
         count_rejected: bool = False,
         loss_eps: float = 0.0,
         exit_reserve_own_only: bool = False,
+        invalid_body_blocked: bool = False,
     ) -> None:
         self.broker = broker
         self.guard = guard
@@ -312,6 +353,9 @@ class OrderManager:
         self._count_rejected = count_rejected
         self._loss_eps = float(loss_eps)
         self._exit_reserve_own_only = exit_reserve_own_only
+        self._invalid_body_blocked = invalid_body_blocked
+        #: 공개 표면(buy·sell·cancel·sync·reconcile) 직렬화. 재진입 — 콜백이 다시 불러도 안 막힌다.
+        self._lock = threading.RLock()
         #: 이 매니저가 낸 주문번호(정규화). 상태가 SUBMITTED·UNKNOWN 이고 번호가 있는 것.
         self.own_orders: set[str] = set()
         #: 다른 주체(같은 계좌의 다른 데몬·HTS 수동 주문 등)의 체결 — 장부·킬에 반영 안 함.
@@ -336,6 +380,7 @@ class OrderManager:
 
     # ----- 주문 --------------------------------------------------------------
 
+    @_locked
     def buy(self, code: str, qty: int, price: int, *, ref_price: float | None) -> ManagedResult:
         """신규 진입. 킬스위치 → 가드 → 제출 순. 먼저 걸린 사유 하나로 막는다.
 
@@ -369,6 +414,8 @@ class OrderManager:
         try:
             result = self.broker.submit(intent)
         except Exception as e:  # 어떤 브로커 예외든 기록하고 계속 돈다
+            if self._is_blocked_body(e):
+                return self._finish(self._blocked(intent, f"invalid_body: {e}"))
             if not self._count_rejected:
                 self.guard.record_order(code)
             return self._finish(self._errored(intent, e), OrderStatus.UNKNOWN, track=True)
@@ -391,6 +438,7 @@ class OrderManager:
             return f"주문 직전 잔고조회 실패 → fail-closed 로 주문 거부: {e}"
         return self.guard.holdings_reason(intent, held)
 
+    @_locked
     def sell(
         self, code: str, qty: int, price: int, *, ref_price: float | None = None
     ) -> ManagedResult:
@@ -441,6 +489,8 @@ class OrderManager:
         try:
             result = self.broker.submit(intent)
         except Exception as e:
+            if self._is_blocked_body(e):
+                return self._finish(self._blocked(intent, f"invalid_body: {e}"))
             if self._guard_sells and not self._count_rejected:
                 self.guard.record_order(code)
             return self._finish(self._errored(intent, e), OrderStatus.UNKNOWN, track=True)
@@ -448,6 +498,7 @@ class OrderManager:
             self.guard.record_order(code)
         return self._finish(result, track=True)
 
+    @_locked
     def cancel(self, ord_no: str, intent: OrderIntent) -> ManagedResult:
         """미체결 취소. 킬·가드와 무관(취소는 위험을 줄이는 쪽).
 
@@ -463,6 +514,8 @@ class OrderManager:
         try:
             result = self.broker.cancel(ord_no, intent)
         except Exception as e:
+            if self._is_blocked_body(e):
+                return self._finish(self._blocked(intent, f"invalid_body: {e}"))
             return self._finish(self._errored(intent, e), OrderStatus.UNKNOWN)
         if result.blocked:
             status = OrderStatus.BLOCKED
@@ -476,6 +529,7 @@ class OrderManager:
 
     # ----- 체결·대사 ----------------------------------------------------------
 
+    @_locked
     def sync(self) -> list[Fill]:
         """새 체결을 장부에 반영하고, 청산 손익을 킬스위치에 기록한다. 반영 대상 fill 을 돌려준다.
 
@@ -549,6 +603,7 @@ class OrderManager:
                     self.kill.record_trade(realized, on=on, is_loss=cum < -self._loss_eps)
         return fills
 
+    @_locked
     def reconcile(self) -> ReconcileReport:
         """장부 vs 브로커 보유. **고치지 않고 보고만 한다.**
 
@@ -650,6 +705,19 @@ class OrderManager:
                 "error": f"{type(exc).__name__}: {exc}",
             }
         )
+
+    def _is_blocked_body(self, exc: Exception) -> bool:
+        """``invalid_body_blocked`` 이고 예외가 POST 전 바디 검사 실패인가.
+
+        기본(``False``)이면 언제나 False — 예외는 지금처럼 UNKNOWN 이다.
+
+        Args:
+            exc: 브로커 제출·취소 중 난 예외.
+
+        Returns:
+            BLOCKED 로 매길 예외면 True.
+        """
+        return self._invalid_body_blocked and isinstance(exc, InvalidOrderBody)
 
     def _blocked(self, intent: OrderIntent, reason: str) -> OrderResult:
         """매니저가 막은 주문의 결과를 만든다.

@@ -152,7 +152,12 @@ engine.feed(Quote(now_kst(), "005930", 70_000, 70_100))   # 웹소켓 시세 이
   보고만 한다 — 어느 쪽이 맞는지는 사람이 판단한다.
 - **소비 레포 규약 스위치.** 기본값은 전부 위 원칙 그대로이고, 데몬마다 다른 현행 규약은 옵션으로 연다 —
   `preorder_holdings_check`(매수 직전 잔고조회, 실패 시 fail-closed 거부), `guard_sells`(청산도 가드·횟수 적용),
-  `count_rejected`(가드 통과 시점에 계수), `loss_eps`(본전을 승으로 보는 1e-9).
+  `count_rejected`(가드 통과 시점에 계수), `loss_eps`(본전을 승으로 보는 1e-9),
+  `invalid_body_blocked`(POST 전에 막힌 `InvalidOrderBody` 를 UNKNOWN 대신 `invalid_body: …` BLOCKED 로, 횟수 안 씀).
+- **`OrderManager` 공개 메서드는 매니저 잠금으로 직렬화된다.** `buy`·`sell`·`cancel`·`sync`·`reconcile` 은 매니저 잠금 안에서 돈다 —
+  타이머 스레드의 `sync` 가 제출 중인 `buy` 의 체결을 `own_orders` 등록 전에 읽어 `foreign_fills` 로 흘리거나, 두 `sync` 가
+  같은 누적 체결을 두 번 반영하지 않는다. 잠금은 순서만 정한다(재제출 없음). `poll_fills` 가 매수/매도·종목을 판별하지
+  못해 버린 체결은 경고 로그(`poll_fills: ka10076 체결 판별 실패 …`)로 남는다 — 커서가 넘어가 다시 나오지 않으니 대사한다.
 
 ## 체결 가정 (`backtest.lob`)
 
