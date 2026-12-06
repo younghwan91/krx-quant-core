@@ -169,6 +169,70 @@ class TestTradingHaltReasons:
         )
 
 
+class TestReleaseSuffix:
+    """이슈 #57 D6 — 일반 HARD 키워드 바로 뒤의 ``해제``·``취소`` 는 사건의 끝이라 HARD 가 아니다.
+
+    바뀌는 제목은 아래 ``RELEASED`` 가 전부다(키워드+해제·취소 꼴). scalp-it ``data/*.db``
+    제목 1,104,657건(2016-09~2026-12)에는 이 꼴이 없어 실데이터 분류는 하나도 바뀌지 않는다
+    (PR #57 표). 나머지 해제·해소·취소류 제목은 이 규칙 밖이라 분류가 그대로다.
+    """
+
+    RELEASED = (
+        "관리종목지정해제",
+        "관리종목지정 해제",
+        "[기재정정]관리종목지정해제",
+        "관리종목지정취소",
+        "상장폐지취소",
+        "은행거래정지해제",
+        "감사의견거절해제",
+    )
+
+    def test_release_titles_are_not_hard(self) -> None:
+        for title in self.RELEASED:
+            assert classify_disclosure_severity(title) is DisclosureSeverity.UNCLASSIFIED, title
+
+    def test_designation_itself_stays_hard(self) -> None:
+        assert classify_disclosure_severity("관리종목지정") is DisclosureSeverity.HARD
+        assert classify_disclosure_severity("[기재정정]관리종목지정") is DisclosureSeverity.HARD
+
+    def test_another_unreleased_keyword_still_makes_it_hard(self) -> None:
+        # 해제된 키워드 하나가 제목 전체를 풀지 않는다 — 다른 일치가 남으면 HARD.
+        for title in ("관리종목지정해제및상장폐지결정", "관리종목지정해제후관리종목지정"):
+            assert classify_disclosure_severity(title) is DisclosureSeverity.HARD, title
+
+    def test_risk_gate_no_longer_forces_exit_on_release(self) -> None:
+        decision = RiskGate().evaluate(disclosure_type="관리종목지정해제", has_open_position=True)
+        assert decision.action == GateAction.PASS
+        assert not decision.forces_exit
+        hard = RiskGate().evaluate(disclosure_type="관리종목지정", has_open_position=True)
+        assert hard.action == GateAction.FORCE_EXIT
+
+    def test_corpus_titles_outside_the_rule_are_unchanged(self) -> None:
+        # dart_full.db·dart_2024.db·dart.db 원문. 해제·해소·취소·기각을 담지만 키워드 바로
+        # 뒤가 아니거나 거래정지 계열(사유로 판정)이라 분류가 main 과 같다.
+        hard = [
+            "주권매매거래정지해제(상장폐지에 따른 정리매매 개시)",  # 정리매매 = 상장폐지 그 자체
+            "주권매매거래정지해제              (상장폐지에 따른 정리매매 개시)",
+            "주권매매거래정지해제(상장적격성 실질심사 대상 제외 결정)",
+            "주권매매거래정지해제(회생절차개시결정)",
+            "주권매매거래정지해제",
+            "기타시장안내(관리종목지정사유 미해소 안내)",
+            "기타주요경영사항(상장폐지결정 철회)",
+            "파산신청기각",
+            "회생절차개시신청기각",
+            "기타시장안내(관리종목지정우려종목)",
+        ]
+        for title in hard:
+            assert classify_disclosure_severity(title) is DisclosureSeverity.HARD, title
+        unclassified = [
+            "기타시장안내(관리종목 지정 사유 해소)",
+            "기타시장안내              (관리종목 지정 사유 일부 해제 관련 시장조치 미진행)",
+            "주권매매거래정지해제 (상장유지 결정)",
+        ]
+        for title in unclassified:
+            assert classify_disclosure_severity(title) is DisclosureSeverity.UNCLASSIFIED, title
+
+
 class TestRiskGateDisclosureDriven:
     """Hard-severity disclosures force REJECT/HALT_ENTRY/FORCE_EXIT."""
 

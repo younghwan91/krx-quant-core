@@ -35,7 +35,9 @@ __all__ = [
 #: 08:40 실행이 첫 진입(09:00:30)을 이 창 안에 둔다.
 DEFAULT_MAX_STALENESS = dt.timedelta(minutes=30)
 
-#: 오늘 포함 달력일. 주초의 상장적격성 심사·횡령 공시도 신규 진입엔 여전히 반대 근거다.
+#: 오늘에서 거슬러 볼 달력일 수. 조회 범위는 ``rcept_dt >= 오늘 − 7일`` — 오늘과 그 앞 7일,
+#: 달력일 8일이다(원본 동작 그대로, 보수 방향). 주초의 상장적격성 심사·횡령 공시도 신규 진입엔
+#: 여전히 반대 근거다.
 DEFAULT_LOOKBACK_DAYS = 7
 
 
@@ -49,14 +51,15 @@ class DartDisclosureDB:
     Attributes:
         _path: ``dart.db`` 파일 경로.
         _max_staleness: 파일 mtime 이 이보다 오래되면 데이터 없음으로 본다.
-        _lookback_days: 오늘에서 거슬러 볼 달력일 수.
+        _lookback_days: 오늘에서 거슬러 볼 달력일 수(오늘 포함 ``lookback_days + 1`` 일).
         _clock: 현재 시각(KST)을 돌려주는 함수.
 
     Args:
         path: ``dart.db`` 파일 경로.
         max_staleness: 허용하는 최대 갱신 지연.
-        lookback_days: 오늘에서 거슬러 볼 달력일 수.
-        clock: 현재 시각(KST)을 돌려주는 함수. 테스트에서 바꿔 끼운다.
+        lookback_days: 오늘에서 거슬러 볼 달력일 수(오늘 포함 ``lookback_days + 1`` 일).
+        clock: 현재 시각을 돌려주는 함수. 테스트에서 바꿔 끼운다. tz 가 없는(naive)
+            datetime 은 KST 벽시계로 본다.
     """
 
     def __init__(
@@ -72,8 +75,9 @@ class DartDisclosureDB:
         Args:
             path: ``dart.db`` 파일 경로.
             max_staleness: 허용하는 최대 갱신 지연.
-            lookback_days: 오늘에서 거슬러 볼 달력일 수.
-            clock: 현재 시각(KST)을 돌려주는 함수. 테스트에서 바꿔 끼운다.
+            lookback_days: 오늘에서 거슬러 볼 달력일 수(오늘 포함 ``lookback_days + 1`` 일).
+            clock: 현재 시각을 돌려주는 함수. 테스트에서 바꿔 끼운다. tz 가 없는(naive)
+                datetime 은 KST 벽시계로 본다.
         """
         self._path = Path(path)
         self._max_staleness = max_staleness
@@ -94,6 +98,10 @@ class DartDisclosureDB:
                 보다 오래됐거나, SQLite 로 읽지 못할 때.
         """
         now = self._clock()
+        if now.tzinfo is None:
+            # naive 시계는 KST 벽시계로 본다 — aware mtime 과 빼면 TypeError 가 나서
+            # DisclosureDataUnavailable 로 닫히는 계약을 깨던 경로(이슈 #57 L4).
+            now = now.replace(tzinfo=KST)
         if not self._path.exists():
             raise DisclosureDataUnavailable(f"dart.db not found: {self._path}")
         refreshed = dt.datetime.fromtimestamp(self._path.stat().st_mtime, KST)
