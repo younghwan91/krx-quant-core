@@ -30,6 +30,9 @@ __all__ = [
 ]
 
 
+_NO_POS = np.empty(0, dtype=np.intp)
+
+
 def matched_control(
     trades: pd.DataFrame,
     pool: pd.DataFrame,
@@ -69,18 +72,51 @@ def matched_control(
             raise KeyError(f"pool 에 strata 열이 없다: {col!r}")
     rng = np.random.default_rng(seed)
     groups = {k: g.index.to_numpy() for k, g in pool.groupby(strata, sort=False, dropna=True)}
+    # 감사 M8: 옛 길은 거래마다 ``cand[cand != tidx]`` 로 층 전체를 복사했다(1만 거래 × 100만 행 층
+    # = 10¹⁰ 비교). 빠른 길은 층을 한 번 정렬해 두고 자기 자신의 위치 P 만 이분 탐색으로 찾은 뒤,
+    # ``rng.choice(m)``(m = 거른 뒤 길이)으로 뽑은 위치를 P 를 건너뛰도록 원래 배열 위치로 옮긴다.
+    # ``Generator.choice(m)`` 은 문서상 ``choice(np.arange(m))`` 과 같은 난수열을 쓰므로 같은
+    # 시드에서 표본이 같다(tests/stats/test_matched_null_perf.py). 정렬 순서와 numpy ``==`` 가
+    # 어긋나지 않는 색인에서만 이 길로 가고, 그 밖은 옛 원소별 필터 그대로다.
+    fast = exclude_self and _positional_exclude_ok(trades.index, pool.index)
+    sorted_cand: dict = {}
     rows: list[dict] = []
     unmatched: list = []
     for key, g in trades.groupby(strata, sort=False, dropna=True):
         cand_all = groups.get(key)
-        for tidx in g.index:
-            cand = cand_all
-            if cand is not None and exclude_self:
-                cand = cand[cand != tidx]
-            if cand is None or len(cand) == 0:
-                unmatched.append(tidx)
-                continue
-            pick = rng.choice(cand, size=n_per, replace=True)
+        cands = cand_all if fast else None  # 빠른 길의 층(없거나 옛 길이면 None)
+        if cands is not None:
+            if key not in sorted_cand:
+                order = np.argsort(cands, kind="stable")
+                sorted_cand[key] = (order, cands[order])
+            order, sv = sorted_cand[key]
+            tvals = g.index.to_numpy()
+            los = np.searchsorted(sv, tvals, side="left")
+            his = np.searchsorted(sv, tvals, side="right")
+        for k_t, tidx in enumerate(g.index):
+            if cands is not None:
+                lo, hi = los[k_t], his[k_t]
+                if lo == hi:
+                    self_pos = _NO_POS
+                else:
+                    hit = order[lo:hi]
+                    self_pos = np.sort(hit[~(cands[hit] != tidx)])  # 옛 필터와 같은 비교
+                m = len(cands) - len(self_pos)
+                if m == 0:
+                    unmatched.append(tidx)
+                    continue
+                j = rng.choice(m, size=n_per, replace=True)
+                if len(self_pos):
+                    j = j + np.searchsorted(self_pos - np.arange(len(self_pos)), j, side="right")
+                pick = cands[j]
+            else:
+                cand = cand_all
+                if cand is not None and exclude_self:
+                    cand = cand[cand != tidx]
+                if cand is None or len(cand) == 0:
+                    unmatched.append(tidx)
+                    continue
+                pick = rng.choice(cand, size=n_per, replace=True)
             key_t = key if isinstance(key, tuple) else (key,)
             for c in pick:
                 rows.append(
@@ -91,6 +127,29 @@ def matched_control(
     out = pd.DataFrame(rows, columns=["trade_idx", "control_idx", *strata])
     out.attrs["unmatched"] = unmatched
     return out
+
+
+def _positional_exclude_ok(a: pd.Index, b: pd.Index) -> bool:
+    """정렬·이분 탐색으로 찾은 같은 값이 numpy 원소별 ``==`` 와 정확히 맞는 색인 쌍인가.
+
+    같은 numpy 자료형의 불·정수·부동소수·naive datetime64 이거나 둘 다 문자열뿐인 object 면 그렇다
+    — 같은 값은 정렬 뒤 붙어 있고, 구간 안에서 다시 ``!=`` 로 확인하므로 NaN·NaT(numpy 에서 자기
+    자신과도 다르다)도 옛 필터와 같다. 그 밖(서로 다른 자료형, tz 시각, 섞인 object 등)은
+    ``False`` — 호출부가 옛 원소별 필터로 간다.
+
+    Args:
+        a: 트레이드 색인.
+        b: 풀 색인.
+
+    Returns:
+        빠른 길이 안전하면 ``True``.
+    """
+    da, db = a.to_numpy().dtype, b.to_numpy().dtype
+    if da == db and da.kind in "biufM":
+        return True
+    if da.kind == "O" and db.kind == "O":
+        return all(pd.api.types.infer_dtype(x, skipna=False) == "string" for x in (a, b))
+    return False
 
 
 def cluster_bootstrap_ci(
