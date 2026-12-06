@@ -1,0 +1,43 @@
+# 커밋 전 빠른 검사. 수동 실행용이다:
+#   uvx pre-commit run --all-files
+# 전역 core.hooksPath 가 잡혀 있으면 `pre-commit install` 은 거부된다 — 훅 설치 없이 위처럼 돌린다.
+# ruff 버전은 ci.yml lint 잡·pyproject [dev] 의 ruff==0.16.2 와 같이 올린다.
+# mypy 는 여기 넣지 않았다 — 프로젝트 의존성이 필요해서 `uv run --with mypy==… mypy` 로 돈다(CONTRIBUTING.md).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.2
+    hooks:
+      - id: ruff-check
+        # CI 와 같은 범위(src/ tests/). scripts/ 는 CI 도 보지 않는다.
+        files: ^(src|tests)/
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-illegal-windows-names
+      - id: check-added-large-files
+        # docs/diagrams/*.html 렌더 결과가 ~830KB 다. 새로 더할 때만 본다.
+        args: [--maxkb=1024]
+      - id: detect-private-key
+      - id: debug-statements
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        # archify 렌더 결과(HTML)는 손대지 않는다.
+        exclude: ^docs/diagrams/
+      - id: end-of-file-fixer
+        # LICENSE 는 원문 그대로 둔다(끝에 빈 줄이 있다).
+        exclude: ^(docs/diagrams/|LICENSE$)
+
+  - repo: local
+    hooks:
+      - id: check-release
+        name: release version check (pyproject·__init__·README·uv.lock)
+        # 표준 라이브러리만 쓴다(tomllib → 파이썬 3.11+).
+        entry: python scripts/check_release.py
+        language: python
+        pass_filenames: false
+        files: ^(pyproject\.toml|src/krx_quant_core/__init__\.py|README\.md|uv\.lock)$

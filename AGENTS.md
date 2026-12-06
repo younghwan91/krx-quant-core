@@ -35,11 +35,15 @@ uv run pytest -q                         # ~950 tests, 1분 안팎
 uv run ruff check src tests              # CI 와 같은 ruff==0.16.2
 KRX_QUANT_CORE_DISABLE_NUMBA=1 uv run --extra dev --extra fast pytest -q   # numba 있어도 파이썬 폴백 경로로
 python scripts/check_release.py          # 버전 네 곳·sdist 허용 목록 대조
+uv run --with mypy==2.4.1 mypy src/krx_quant_core   # CI typecheck 잡과 같은 mypy(설정은 pyproject [tool.mypy])
+uvx pre-commit run --all-files           # ruff·yaml/toml·버전 네 곳. 전역 pre-commit 훅이 커밋마다 자동으로 돈다(SKIP_CI_LOCAL=1 이면 건너뜀)
 uv run kqc pins                          # ~/git/<소비레포> 의 핀·lock 표. 뒤처진 레포가 있으면 exit 1
 ```
 
 CI(`.github/workflows/ci.yml`)는 lint·release-check·3.11~3.13 × `[dev,fast,portfolio]`·numba 없는 `[dev]` 잡을 따로 돈다 —
-numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `git push` 때 전역 pre-push 훅이 ci.yml 을 로컬에서 다시 돌려 몇 분 걸린다
+numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `typecheck`(mypy) 잡은 아직 보고만 한다 — 타입 힌트 PR #45 뒤 오류 0 이
+되면 스텝의 `continue-on-error` 를 지우고 ruleset 필수 체크에 `typecheck` 를 더한다. ruff·mypy 핀을 올릴 땐 ci.yml·
+`.pre-commit-config.yaml`·이 문서·CONTRIBUTING.md 를 같이. `git push` 때 전역 pre-push 훅이 ci.yml 을 로컬에서 다시 돌려 몇 분 걸린다
 (멈춘 게 아니다. 공용 머신이 붐빌 때는 `SKIP_CI_LOCAL=1 git push` — GitHub CI 가 같은 검사를 돈다).
 
 ### 검증 체크리스트 (PR 전)
