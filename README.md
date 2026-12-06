@@ -35,7 +35,7 @@ KOSPI·KOSDAQ 퀀트 시스템이 시장 규칙을 한 군데서 맞추는 공�
 ## Quick start
 
 ```bash
-pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes
+pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
 ```
 
 ```python
@@ -91,6 +91,46 @@ pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@
 | `research/` | `run_sweep`(격자·병렬·캐시), `optuna_search`, `evolve`(BIPOP CMAwM·세대 프로토콜·짝 레이싱·봉인) |
 | `runtime/` | 호스트 가드, 실행 기록 `start_run`, OOS 하드 잠금, `kqc` CLI(원격 실행·`nightly`·`pins`) |
 
+모듈 간 의존 관계와 데이터 흐름은 [ARCHITECTURE.md](ARCHITECTURE.md)에 정리했습니다.
+
+## 설정
+
+라이브러리는 설정 파일 없이 동작합니다. 아래 환경 변수로 경로와 동작을 바꿀 수 있습니다.
+
+| 환경 변수 | 기본값 | 하는 일 |
+|---|---|---|
+| `KR_QUANT_DB` | 없음 | 공용 Postgres DSN입니다. `data` 층과 `runtime.runindex`가 읽습니다. 비어 있으면 `.env`를 위로 올라가며 찾습니다 |
+| `KQC_ENV_FILE` | 없음 | DSN을 찾을 `.env` 파일 경로를 직접 지정합니다 |
+| `KQC_DATA` | `~/.kqc/data` | 열 단위 `.npy` 캐시를 두는 루트입니다 |
+| `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` 결과 캐시 위치입니다 |
+| `KQC_MAX_JOBS` | `14` | `run_sweep` 병렬 작업 수 상한입니다 |
+| `KQC_RUNS_ROOT` | 호출한 레포 루트 | 실행 기록(`<루트>/research/runs/`)을 쓰는 기준 위치입니다 |
+| `KRX_QUANT_CORE_DISABLE_NUMBA` | 꺼짐 | `1`이면 numba가 설치되어 있어도 순수 파이썬 폴백을 씁니다(결과는 같습니다) |
+
+DSN에는 비밀번호가 들어갑니다. 환경 변수나 git에 올리지 않는 `.env`로만 넘겨 주세요.
+
+## 소스에서 개발하기
+
+```bash
+git clone https://github.com/younghwan91/krx-quant-core.git && cd krx-quant-core
+uv sync --extra dev                  # 필요하면 --extra fast --extra opt --extra db --extra evo --extra portfolio
+uv run pytest -q                     # 약 950개 테스트, 1분 안팎
+uv run ruff check src tests
+uv run kqc --help                    # 실행 기록·OOS 잠금·nightly·pins CLI
+```
+
+```
+krx-quant-core/
+├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
+├── tests/                # 소스와 같은 서브패키지 구조, numba 경로와 폴백이 같은 골든을 통과
+├── scripts/              # check_release.py(버전 네 곳 대조) · 브랜드 이미지 생성기 · 위험모델 검증
+└── docs/                 # guide.md(상세 가이드) · superpowers/(설계·계획) · diagrams/ · images/
+```
+
+기여 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md), 코딩 에이전트용 요약은 [AGENTS.md](AGENTS.md)에 있습니다.
+
+## 소비 레포
+
 각 전략 레포는 `krx-quant-core==X.Y.Z`로 버전을 고정해 사용합니다.
 
 | 소비자 | 매매 스타일 | 실행 | 이 패키지에서 쓰는 기능 |
@@ -124,6 +164,8 @@ pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@
 | 문서 | 내용 |
 |---|---|
 | [상세 가이드](docs/guide.md) | 가격제한폭 실측, 거래세 표, 실행 원장·OOS 잠금, 실매매 안전 규칙, LOB 체결 가정, 우위 판정, 데이터 층, 스윕·진화, 개발·로드맵 |
+| [아키텍처](ARCHITECTURE.md) | 디렉토리 구조, 데이터 흐름, 모듈 의존 그래프, 외부 API·DB·환경 변수 명세 |
+| [정적 감사 보고서](AUDIT_MASTER.md) | 알려진 결함·성능·운영 위험과 우선순위별 패치 로드맵 |
 | [설계 문서](docs/superpowers/specs/) | 모듈별 설계 배경과 의사결정 기록 |
 | [구현 계획](docs/superpowers/plans/) | 버전별 구현 계획 기록 |
 | [릴리스 프로세스 다이어그램](docs/diagrams/release-process.html) | 배포·핀 동기화 흐름 그래프 |

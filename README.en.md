@@ -35,7 +35,7 @@ A shared core where KOSPI/KOSDAQ quant systems align on market rules in one plac
 ## Quick start
 
 ```bash
-pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes
+pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
 ```
 
 ```python
@@ -91,6 +91,46 @@ These are the pitfalls that quietly skew Korean backtests and order code. Each o
 | `research/` | `run_sweep` (grid, parallel, cached), `optuna_search`, `evolve` (BIPOP CMAwM, generation protocol, paired racing, sealing) |
 | `runtime/` | Host guard, `start_run` ledger, OOS hard lock, `kqc` CLI (remote execution, `nightly`, `pins`) |
 
+Module dependencies and data flow are mapped in [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
+
+## Configuration
+
+The library needs no config file. These environment variables change paths and behavior.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `KR_QUANT_DB` | none | Shared Postgres DSN, read by the `data` layer and `runtime.runindex`. If unset, `.env` files are searched upward |
+| `KQC_ENV_FILE` | none | Explicit `.env` path to read the DSN from |
+| `KQC_DATA` | `~/.kqc/data` | Root of the columnar `.npy` cache |
+| `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` result cache |
+| `KQC_MAX_JOBS` | `14` | Upper bound on `run_sweep` parallel jobs |
+| `KQC_RUNS_ROOT` | calling repo root | Base for run records (`<root>/research/runs/`) |
+| `KRX_QUANT_CORE_DISABLE_NUMBA` | off | `1` forces the pure-Python fallback even with numba installed (same numbers) |
+
+The DSN contains a password: pass it only via the environment or an untracked `.env`.
+
+## Developing from Source
+
+```bash
+git clone https://github.com/younghwan91/krx-quant-core.git && cd krx-quant-core
+uv sync --extra dev                  # add --extra fast --extra opt --extra db --extra evo --extra portfolio as needed
+uv run pytest -q                     # ~950 tests, about a minute
+uv run ruff check src tests
+uv run kqc --help                    # run ledger, OOS lock, nightly, pins CLI
+```
+
+```
+krx-quant-core/
+├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
+├── tests/                # mirrors the subpackages; numba path and fallback pass the same goldens
+├── scripts/              # check_release.py (version consistency) · brand image generators · risk-model validation
+└── docs/                 # guide.md (reference guide) · superpowers/ (specs, plans) · diagrams/ · images/
+```
+
+Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md); a compact brief for coding agents is in [AGENTS.md](AGENTS.md).
+
+## Consumers
+
 Each strategy repository pins an exact `krx-quant-core==X.Y.Z` release.
 
 | Consumer | Style | Execution | Used from this package |
@@ -124,6 +164,8 @@ Four design principles govern the core: **numerical parity** on migration agains
 | Doc | Contents |
 |---|---|
 | [Reference Guide](docs/guide.en.md) | Price limits check, tax schedule, run ledger & OOS lock, live safety rules, LOB fill assumptions, edge evaluation axes, data layer, search & evolution, development, roadmap |
+| [Architecture](ARCHITECTURE.md) | Directory layout, data flow, module dependency graph, external API/DB/env spec (Korean) |
+| [Static Audit](AUDIT_MASTER.md) | Known defects, performance and operational risks, prioritized patch roadmap (Korean) |
 | [Design Specs](docs/superpowers/specs/) | Rationale and design decisions per module |
 | [Implementation Plans](docs/superpowers/plans/) | Version-by-version implementation plans |
 | [Release Process Diagram](docs/diagrams/release-process.html) | Interactive release and pin-sync workflow |
