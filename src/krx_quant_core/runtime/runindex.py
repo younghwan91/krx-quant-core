@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 from pathlib import Path
@@ -84,18 +85,28 @@ def _connect() -> Any:
     return psycopg.connect(dsn, connect_timeout=3)
 
 
-def _write(conn: Any, rows: list[dict[str, Any]]) -> None:
+#: 이 프로세스에서 이미 ``DDL`` 을 낸 DSN — :func:`upsert` 가 실행마다 DDL 을 다시 내지 않게
+#: (감사 L13).
+_DDL_DONE: set[str | None] = set()
+
+
+def _write(conn: Any, rows: list[dict[str, Any]], *, ensure_table: bool = True) -> None:
     """테이블을 만들고(없으면) 행들을 upsert 한 뒤 커밋한다.
+
+    같은 종류(start·end)가 이어지는 행은 ``executemany`` 한 번으로 보낸다 — 행 순서는 그대로라
+    같은 ``run_id`` 의 start·end 가 예전과 같은 순서로 반영된다(감사 L13: 행마다 왕복하던 것).
 
     Args:
         conn: psycopg 연결.
         rows: ``RUNS.jsonl`` 행 목록.
+        ensure_table: ``DDL``(``CREATE TABLE IF NOT EXISTS``)을 먼저 낼지.
     """
     with conn.cursor() as cur:
-        cur.execute(DDL)
-        for row in rows:
-            sql = _UPSERT_START if row.get("event") == "start" else _UPSERT_END
-            cur.execute(sql, _params(row))
+        if ensure_table:
+            cur.execute(DDL)
+        for is_start, group in itertools.groupby(rows, key=lambda r: r.get("event") == "start"):
+            sql = _UPSERT_START if is_start else _UPSERT_END
+            cur.executemany(sql, [_params(row) for row in group])
     conn.commit()
 
 
@@ -108,14 +119,18 @@ def upsert(row: dict[str, Any]) -> bool:
     Returns:
         반영했으면 ``True``.
     """
+    dsn = config.db_dsn()
     try:
         conn = _connect()
         if conn is None:
             return False
         with conn:
-            _write(conn, [row])
+            # DDL 은 프로세스(DSN)마다 처음 한 번만 — 실패하면 다음 호출이 다시 낸다.
+            _write(conn, [row], ensure_table=dsn not in _DDL_DONE)
+        _DDL_DONE.add(dsn)
         return True
     except Exception as exc:  # 색인은 실행을 막지 않는다
+        _DDL_DONE.discard(dsn)
         log.warning("kqc_runs index upsert failed (JSONL is still written): %s", exc)
         return False
 

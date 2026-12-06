@@ -27,6 +27,12 @@ class _Cursor:
             raise RuntimeError("connection reset")
         self.log.append((sql, params))
 
+    def executemany(self, sql: str, params_seq: list) -> None:
+        if self.fail:
+            raise RuntimeError("connection reset")
+        self.log.append(("executemany", len(params_seq)))
+        self.log.extend((sql, p) for p in params_seq)
+
 
 class _Conn:
     def __init__(self, fail: bool = False) -> None:
@@ -61,17 +67,66 @@ def test_params_missing_result_is_json_null():
     assert runindex._params({"run_id": "x"})["result"] == "null"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_ddl_memo():
+    runindex._DDL_DONE.clear()
+    yield
+    runindex._DDL_DONE.clear()
+
+
+def _sqls(conn: _Conn) -> list:
+    return [sql for sql, _ in conn.log if sql != "executemany"]
+
+
 def test_upsert_start_and_end_choose_their_statements(monkeypatch):
     conn = _Conn()
     monkeypatch.setattr(runindex, "_connect", lambda: conn)
     assert runindex.upsert({"run_id": "r", "label": "a", "event": "start"}) is True
     assert runindex.upsert({"run_id": "r", "label": "a", "event": "end"}) is True
     assert runindex.upsert({"run_id": "r", "label": "a"}) is True  # event 없음 → end 로 본다
-    sqls = [sql for sql, _ in conn.log]
-    assert sqls == [runindex.DDL, runindex._UPSERT_START,
-                    runindex.DDL, runindex._UPSERT_END,
-                    runindex.DDL, runindex._UPSERT_END]
+    # DDL 은 프로세스(DSN)마다 처음 한 번만(감사 L13)
+    assert _sqls(conn) == [runindex.DDL, runindex._UPSERT_START,
+                           runindex._UPSERT_END, runindex._UPSERT_END]
     assert conn.commits == 3
+
+
+def test_upsert_reissues_ddl_after_a_failure(monkeypatch):
+    ok, bad = _Conn(), _Conn(fail=True)
+    conns = iter([ok, bad, ok])
+    monkeypatch.setattr(runindex, "_connect", lambda: next(conns))
+    assert runindex.upsert({"run_id": "r", "event": "start"}) is True
+    assert runindex.upsert({"run_id": "r", "event": "end"}) is False  # 표가 지워졌을 수도
+    assert runindex.upsert({"run_id": "r", "event": "end"}) is True
+    assert _sqls(ok) == [runindex.DDL, runindex._UPSERT_START,
+                         runindex.DDL, runindex._UPSERT_END]
+
+
+def test_upsert_ddl_memo_is_per_dsn(monkeypatch):
+    conn = _Conn()
+    monkeypatch.setattr(runindex, "_connect", lambda: conn)
+    monkeypatch.setenv("KR_QUANT_DB", "postgresql://a")
+    runindex.upsert({"run_id": "r", "event": "start"})
+    monkeypatch.setenv("KR_QUANT_DB", "postgresql://b")
+    runindex.upsert({"run_id": "r", "event": "start"})
+    assert _sqls(conn).count(runindex.DDL) == 2
+
+
+def test_write_batches_consecutive_rows_and_keeps_order():
+    """같은 종류가 이어지는 행만 묶는다 — start·end 순서는 행 그대로."""
+    conn = _Conn()
+    rows = [
+        {"run_id": "a", "event": "start"}, {"run_id": "b", "event": "start"},
+        {"run_id": "a", "event": "end"}, {"run_id": "b"},
+        {"run_id": "c", "event": "start"}, {"run_id": "c", "event": "end"},
+    ]  # fmt: skip
+    runindex._write(conn, rows)
+    batches = [n for sql, n in conn.log if sql == "executemany"]
+    assert batches == [2, 2, 1, 1]
+    flat = [(sql, p["run_id"]) for sql, p in conn.log if sql not in ("executemany", runindex.DDL)]
+    S, E = runindex._UPSERT_START, runindex._UPSERT_END
+    assert flat == [(S, "a"), (S, "b"), (E, "a"), (E, "b"), (S, "c"), (E, "c")]
+    assert [runindex._params(r) for r in rows] == [p for sql, p in conn.log
+                                                   if sql in (S, E)]  # fmt: skip
 
 
 def test_upsert_swallows_connect_errors(monkeypatch):
@@ -122,7 +177,7 @@ def test_sync_skips_corrupt_lines_and_counts_rows(tmp_path, monkeypatch):
     conn = _Conn()
     monkeypatch.setattr(runindex, "_connect", lambda: conn)
     assert runindex.sync(tmp_path) == 3
-    ids = [params["run_id"] for sql, params in conn.log if sql != runindex.DDL]
+    ids = [params["run_id"] for sql, params in conn.log if sql not in (runindex.DDL, "executemany")]
     assert ids == ["a1", "a1", "b1"]  # 레이블 디렉터리 정렬 순
     assert conn.commits == 1
 

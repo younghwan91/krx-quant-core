@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from krx_quant_core.market.codes import Market, is_valid_code, normalize_code
@@ -99,3 +100,37 @@ def test_market_parse_unknown_raises(value):
 def test_market_values_are_upper_english():
     assert [m.value for m in Market] == ["KOSPI", "KOSDAQ", "KONEX"]
     assert Market.KOSDAQ == "KOSDAQ"
+
+
+# ---- normalize_code: float 로 온 코드 (D17) ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (5930.0, "005930"),  # 예전엔 "059300" — 다른 종목
+        (41830.0, "041830"),
+        (np.float64(5930.0), "005930"),
+        (np.float32(5930.0), "005930"),
+        ("5930.0", "005930"),  # CSV 에서 읽은 문자열
+        ("005930.00", "005930"),
+        (" 5930.0 ", "005930"),
+    ],
+)
+def test_normalize_code_float_inputs_keep_the_same_company(raw, expected):
+    assert normalize_code(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("005930", "005930"),
+        (5930, "005930"),
+        ("A041830", "041830"),
+        ("0155E0", "0155E0"),
+        ("5930.5", "059305"),  # 소수부가 0 이 아니면 예전 그대로(코드가 아닌 값)
+        (None, ""),
+    ],
+)
+def test_normalize_code_non_float_inputs_unchanged(raw, expected):
+    assert normalize_code(raw) == expected

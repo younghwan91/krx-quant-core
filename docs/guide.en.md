@@ -246,6 +246,8 @@ bp = D.base_price(date(2026, 10, 12), ["005930"])                 # base 262,000
 limit_up_price(bp.base[0])                                       # 340,500 — daily bar close would give 341,500
 ```
 
+`session="regular"` issues one minute-bar aggregate query per trading day (≈0.15 s/day). Opt in with `session_store=True` to keep closed days (before today, KST) under `~/.kqc/data/regular_session/`, keyed by date; one grouped per-day minute-bar fingerprint (row count, volume, trade value, price sums) per call refetches only days that were recollected. The result is identical with the cache on or off (simnode 2026-09-14→12-04: 9.5 s → 3.4 s). `fingerprint_closed_years=False` skips the yearly cache fingerprint for past years only (it cannot see retroactive split adjustments, so avoid it right after a split).
+
 `base_price` selects in priority order: same-day flow identity → prior-day regular closing minute bar → flow close → `daily_bars_raw` → `daily_bars` (overridable via `sources=`), and adjusts via `corporate_actions` on ex-dates. The `src` column records which source was used.
 
 ## Search: Sweeps & Evolution (`research`)
@@ -265,6 +267,8 @@ res = run_sweep(objective, configs, label="scalp84-sweep", repo_root=ROOT,
                 data=DataSpec("2026-08-24", "2026-09-07", "train"))
 res.frame, res.n_trials, res.best("sharpe")
 ```
+
+By default (`mp_context=None`) workers start with the `ProcessPoolExecutor` default (`fork` on Linux up to 3.13). If the parent already holds numba threads, BLAS or a DB connection, pass `run_sweep(..., mp_context="spawn")` (as `EvoPool` does). Under `spawn` the child re-imports the objective's module, so scripts need an `if __name__ == "__main__":` guard.
 
 `research.evolve` provides the compute engine and protocol for generational evolution (per-generation candidate menu → real search per fold → sealed window evaluated once at the end). Strategy phenotype and fitness are consumer callbacks. `pip install "krx-quant-core[evo]"`.
 

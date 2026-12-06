@@ -49,7 +49,15 @@ from numpy.typing import NDArray
 from ..market.calendar import TradingCalendar
 from ..market.session import REGULAR_CLOSE
 from ..market.ticks import tick_size_array
-from .db import code_list, connect, fetch_frame, sql_literal
+from .db import (
+    _copy_payload,
+    _frame_from_csv,
+    code_list,
+    connect,
+    fetch_frame,
+    is_postgres,
+    sql_literal,
+)
 from .intraday import AFTERMARKET_START, REGULAR_FIRST_BAR, REGULAR_LAST_BAR, TS_UNIT, _today_kst
 from .store import ColumnStore
 
@@ -114,6 +122,9 @@ _VERSION = 1
 #: 소비 레포와 새 코어가 같은 ``$KQC_DATA`` 를 써도 서로의 지문을 "바뀜"으로 보고 번갈아 다시
 #: 받지 않는다.
 _BARS_VERSION = 2
+#: 정규장 집계 캐시(:func:`regular_session_bars` ``store``)의 스키마 버전 — :data:`_SESSION_SQL`
+#: 이나 지문 규칙을 바꾸면 올린다.
+_SESSION_VERSION = 1
 #: :func:`_cache_fingerprint` 가 :func:`_fingerprint` 네 값 뒤에 더하는 열(×100 반올림 정수 합).
 _FP_EXTRA: tuple[str, ...] = ("open", "high", "low", "trade_value")
 
@@ -254,6 +265,8 @@ def load_daily_bars(
     conn: Any = None,
     store: ColumnStore | bool | None = None,
     session: Literal["all", "regular"] = "all",
+    session_store: ColumnStore | bool = False,
+    fingerprint_closed_years: bool = True,
 ) -> pd.DataFrame:
     """일봉 긴 프레임 ``code``(범주형)·``date``·:data:`DAILY_COLUMNS`, ``(code, date)`` 정렬.
 
@@ -273,7 +286,14 @@ def load_daily_bars(
         session: ``"all"``(기본 — 테이블 그대로) 또는 ``"regular"``. ``"regular"`` 이면
             :data:`AFTERMARKET_START` 이후 행의 고가·저가·종가·거래량·거래대금을 분봉
             정규장(09:00~15:32) 집계로 바꾸고 :data:`REGULAR_FLAGS` 열을 붙인다(아래). 캐시는 테이블
-            값 그대로이고 보정은 매 호출 DB 집계다.
+            값 그대로이고 보정은 매 호출 DB 집계다(``session_store`` 로 옵트인 캐시).
+        session_store: ``session="regular"`` 의 분봉 집계 **옵트인** 캐시 —
+            :func:`regular_session_bars` ``store`` 와 같다. 기본 ``False`` 는 예전처럼 거래일마다
+            DB 집계. 켜도 결과는 같다(닫힌 날을 날짜별 분봉 지문으로 무효화한다).
+        fingerprint_closed_years: ``True``(기본) 면 캐시가 있어도 연도마다 지문 쿼리를 낸다(수정주가
+            재계산이 지난 해까지 바꾸므로 의도된 동작). ``False`` 는 **옵트인** — 오늘(KST) 이전
+            연도는 캐시가 있으면 지문 없이 그대로 쓴다(감사 L12). 지난 해의 소급 수정을 못 보므로
+            분할·병합 직후에는 쓰지 않는다. 캐시가 없는 해와 올해는 늘 지문을 본다.
 
     ``session="regular"`` 보정 규칙:
 
@@ -330,6 +350,7 @@ def load_daily_bars(
             연도 순 열 배열 묶음 목록.
         """
         out = []
+        this_year = _today_kst().year
         for y in range(a.year, b.year + 1):
             lo, hi = max(a, date(y, 1, 1)), min(b, date(y, 12, 31))
             if cache is None:
@@ -337,6 +358,15 @@ def load_daily_bars(
                 continue
             ylo, yhi = date(y, 1, 1), date(y, 12, 31)
             key = str(y)
+            if (
+                not fingerprint_closed_years
+                and y < this_year
+                and cache.has(key, (*want, "codes"))
+                and (cache.meta(key) or {}).get("info", {}).get("fingerprint") is not None
+            ):
+                # 옵트인: 지난 해는 지문 쿼리 없이 캐시 그대로(감사 L12).
+                out.append(cache.read(key, want, mmap=True, heap=("codes",)))
+                continue
             fp = _cache_fingerprint(c, table, ylo, yhi)
             meta = cache.meta(key) or {}
             if not (
@@ -379,7 +409,10 @@ def load_daily_bars(
         out[col] = np.concatenate([np.asarray(p[col]) for p in years])[order]
     if session == "all":
         return out
-    return _with_conn(conn, lambda c: _to_regular(c, out, a, b, codes is not None, not adjusted))
+    return _with_conn(
+        conn,
+        lambda c: _to_regular(c, out, a, b, codes is not None, not adjusted, session_store),
+    )
 
 
 # ── 정규장 보정·가격제한 기준가 ──────────────────────────────────────────────────────────────
@@ -662,16 +695,15 @@ _SESSION_SQL = (
 _SESSION_COLUMNS = ("code", "open", "high", "low", "close", "volume", "trade_value", "last_ts")
 
 
-def _session_day(conn: Any, day: date, codes: Sequence[str] | None) -> pd.DataFrame:
-    """``day`` 하루 분봉 정규장 집계(:data:`_SESSION_SQL`)를 DB 에서 받는다.
+def _session_sql(day: date, codes: Sequence[str] | None) -> str:
+    """``day`` 하루 분봉 정규장 집계 SQL(:data:`_SESSION_SQL`).
 
     Args:
-        conn: DB 연결.
         day: 집계할 날.
         codes: 이 종목만(``None`` 이면 전 종목).
 
     Returns:
-        ``code``·``date``·OHLC·``volume``·``trade_value``(원)·``last_ts`` 프레임.
+        ``SELECT`` 문.
     """
     lo = datetime.combine(day, REGULAR_FIRST_BAR)
     hi = datetime.combine(day, REGULAR_LAST_BAR)
@@ -681,14 +713,146 @@ def _session_day(conn: Any, day: date, codes: Sequence[str] | None) -> pd.DataFr
         where += f" AND code IN {code_list(codes)}"
     # 되붙이는 조인에도 같은 시각 범위를 건다 — 없으면 TimescaleDB 가 청크를 못 걸러 전 테이블을
     # 훑는다(전 종목 하루 50초 넘게 → 범위를 걸면 0.3초).
-    sql = _SESSION_SQL.format(where=where, f_span=span.format(t="f"), l_span=span.format(t="l"))
-    dtypes = {c: np.float64 for c in _SESSION_COLUMNS[1:-1]} | {"code": str}
-    df = fetch_frame(
-        conn, sql, _SESSION_COLUMNS, dtypes=dtypes,
-        timestamps=("last_ts",),
-    )  # fmt: skip
+    return _SESSION_SQL.format(where=where, f_span=span.format(t="f"), l_span=span.format(t="l"))
+
+
+_SESSION_DTYPES = {c: np.float64 for c in _SESSION_COLUMNS[1:-1]} | {"code": str}
+
+
+def _session_day(
+    conn: Any,
+    day: date,
+    codes: Sequence[str] | None,
+    cache: ColumnStore | None = None,
+    fingerprint: list[int] | None = None,
+) -> pd.DataFrame:
+    """``day`` 하루 분봉 정규장 집계(:data:`_SESSION_SQL`)를 DB(또는 옵트인 캐시)에서 받는다.
+
+    ``cache`` 가 있으면 그날 **전 종목** 집계의 COPY CSV 바이트를 날짜 키로 두고, 저장한 지문이
+    ``fingerprint`` 와 다를 때만 다시 받는다(:func:`_session_fingerprints`, 감사 M10). ``codes`` 는
+    그 바이트에서 줄을 골라낸다 — 종목별 집계는 다른 종목과 무관하므로 ``code IN`` 쿼리 결과와 같은
+    줄이고, 같은 바이트를 같은 파서(:func:`~.db._frame_from_csv`)에 넣으므로 프레임도 같다.
+
+    Args:
+        conn: DB 연결.
+        day: 집계할 날.
+        codes: 이 종목만(``None`` 이면 전 종목).
+        cache: 옵트인 캐시(Postgres 연결에서만 넘긴다).
+        fingerprint: 그날 분봉 지문(``cache`` 와 같이).
+
+    Returns:
+        ``code``·``date``·OHLC·``volume``·``trade_value``(원)·``last_ts`` 프레임.
+    """
+    if cache is None:
+        df = fetch_frame(
+            conn, _session_sql(day, codes), _SESSION_COLUMNS, dtypes=_SESSION_DTYPES,
+            timestamps=("last_ts",),
+        )  # fmt: skip
+    else:
+        sql = _session_sql(day, codes)  # 코드 검증(code_list)을 캐시 없는 길과 같게
+        payload = _cached_session_payload(conn, cache, day, fingerprint)
+        if codes is not None:
+            picked = _pick_code_lines(payload, codes)
+            payload = picked if picked is not None else _copy_payload(conn, sql)
+        df = _frame_from_csv(
+            payload, _SESSION_COLUMNS, dtypes=_SESSION_DTYPES, timestamps=("last_ts",)
+        )
     df.insert(1, "date", pd.Series(np.datetime64(day, "D"), index=df.index))
     return df
+
+
+def _cached_session_payload(
+    conn: Any, cache: ColumnStore, day: date, fingerprint: list[int] | None
+) -> bytes:
+    """그날 전 종목 정규장 집계 CSV 바이트 — 지문이 맞으면 캐시, 아니면 DB 에서 받아 캐시에 둔다.
+
+    Args:
+        conn: Postgres 연결.
+        cache: ``regular_session`` 열 캐시.
+        day: 그날.
+        fingerprint: 그날 분봉 지문.
+
+    Returns:
+        COPY CSV 바이트(분봉이 없으면 ``b""``).
+    """
+    key = day.isoformat()
+
+    def hit() -> bool:
+        meta = cache.meta(key) or {}
+        return meta.get("info", {}).get("fingerprint") == fingerprint and cache.has(key, ("csv",))
+
+    if not hit():
+        with cache.lock(key):  # 워커 여럿이 같은 날을 동시에 받지 않게 잠근 채 다시 확인
+            if not hit():
+                # 지문을 먼저 잡고 집계를 받는다 — 그 사이 재수집되면 다음 호출에서 지문이 달라
+                # 다시 받는다.
+                payload = _copy_payload(conn, _session_sql(day, None))
+                cache.write(
+                    key, {"csv": np.frombuffer(payload, dtype=np.uint8)},
+                    info={"fingerprint": fingerprint}, replace=True, locked=True,
+                )  # fmt: skip
+                return payload
+    return bytes(cache.read(key, ["csv"], mmap=False)["csv"].tobytes())
+
+
+def _pick_code_lines(payload: bytes, codes: Sequence[str]) -> bytes | None:
+    """COPY CSV 에서 첫 열(종목코드)이 ``codes`` 인 줄만.
+
+    Args:
+        payload: 전 종목 COPY CSV 바이트.
+        codes: 고를 종목코드.
+
+    Returns:
+        고른 줄 바이트. 첫 열이 따옴표로 시작하는 줄이 있으면 ``None``(그대로 자를 수 없다 —
+        호출부가 DB 에 묻는다).
+    """
+    want = {c.encode() for c in codes}
+    out = []
+    for line in payload.splitlines(keepends=True):
+        head = line.split(b",", 1)[0]
+        if head.startswith(b'"'):
+            return None
+        if head in want:
+            out.append(line)
+    return b"".join(out)
+
+
+def _session_fingerprints(conn: Any, days: Sequence[date]) -> dict[date, list[int]]:
+    """``days`` 범위 분봉 정규장(09:00~15:32 봉) 날짜별 지문 — 한 쿼리로.
+
+    ``[행 수, Σvolume, Σround(trade_value), Σround(open×100), Σround(high×100), Σround(low×100),
+    Σround(close×100)]`` 정수 합이라 병렬 집계 순서와 무관하다. 이슈 #59 제안(행 수·거래량)에
+    가격·거래대금 합을 더했다 — 거래량은 그대로 두고 가격만 고친 재수집도 보이게(감사 D10 과 같은
+    이유). 분봉이 없는 날은 0 들.
+
+    Args:
+        conn: Postgres 연결.
+        days: 지문을 낼 날(정렬 무관).
+
+    Returns:
+        날 → 지문.
+    """
+    if not days:
+        return {}
+    lo, hi = min(days), max(days)
+    px = ("open", "high", "low", "close")
+    sums = ", ".join(f"sum(CAST(round({c} * 100) AS BIGINT))" for c in px)
+    sql = (
+        "SELECT CAST(ts AS date), count(*), sum(CAST(volume AS BIGINT)), "
+        f"sum(CAST(round(trade_value) AS BIGINT)), {sums} FROM minute_bars "
+        f"WHERE ts >= {sql_literal(_midnight(lo))} "
+        f"AND ts < {sql_literal(_midnight(hi + timedelta(1)))} "
+        f"AND CAST(ts AS time) >= '{REGULAR_FIRST_BAR.isoformat()}' "
+        f"AND CAST(ts AS time) <= '{REGULAR_LAST_BAR.isoformat()}' GROUP BY 1"
+    )
+    cur = conn.cursor()
+    try:
+        cur.execute(sql)
+        rows = cur.fetchall()
+    finally:
+        cur.close()
+    got = {_as_day(str(r[0])): [int(v or 0) for v in r[1:]] for r in rows}
+    return {d: got.get(d, [0] * 7) for d in days}
 
 
 def _session_days(conn: Any, a: date, b: date) -> list[date]:
@@ -722,6 +886,7 @@ def regular_session_bars(
     *,
     codes: Sequence[str] | None = None,
     conn: Any = None,
+    store: ColumnStore | bool = False,
 ) -> pd.DataFrame:
     """``minute_bars`` 정규장(09:00~15:32 봉) → 일봉
     ``code``·``date``·:data:`DAILY_COLUMNS`·``last_ts``.
@@ -745,6 +910,11 @@ def regular_session_bars(
         end: 범위 끝날(포함).
         codes: 이 종목만(``None`` 이면 전 종목, 빈 목록이면 빈 결과).
         conn: DB 연결. 없으면 :func:`~.db.connect` 로 열고 닫는다.
+        store: **옵트인** 날짜별 캐시(감사 M10). ``False``(기본) → 매번 DB 집계(예전 그대로).
+            ``True`` → ``ColumnStore("regular_session")``, 또는 직접 준 store. 오늘(KST) 전의 닫힌
+            날만 캐시하고, 범위 전체에 한 번 내는 날짜별 분봉 지문(:func:`_session_fingerprints`)이
+            바뀐 날은 다시 받는다(분봉 재수집). 결과는 캐시를 켜도 끄도 같다. Postgres 연결에서만
+            쓰고 그 밖의 연결(sqlite)은 늘 DB 집계다.
 
     Returns:
         ``code``·``date``·:data:`DAILY_COLUMNS`·``last_ts`` 프레임.
@@ -769,7 +939,16 @@ def regular_session_bars(
         Returns:
             날짜순 하루 집계 프레임 목록.
         """
-        return [_session_day(c, d, sel) for d in _session_days(c, a, b)]
+        days = _session_days(c, a, b)
+        cache = _session_store(store) if is_postgres(c) else None
+        if cache is None:
+            return [_session_day(c, d, sel) for d in days]
+        today = _today_kst()
+        fps = _session_fingerprints(c, [d for d in days if d < today])
+        return [
+            _session_day(c, d, sel, cache, fps[d]) if d in fps else _session_day(c, d, sel)
+            for d in days
+        ]
 
     frames: list[pd.DataFrame] = [] if sel == [] else _with_conn(conn, run)
     cols = ("code", "date", *DAILY_COLUMNS, "last_ts")
@@ -782,6 +961,22 @@ def regular_session_bars(
     out["date"] = pd.to_datetime(out["date"]).astype(f"datetime64[{TS_UNIT}]")
     out["trade_value"] = out["trade_value"].astype(np.float64) / TRADE_VALUE_UNIT
     return out.loc[:, list(cols)].reset_index(drop=True)
+
+
+def _session_store(store: ColumnStore | bool | None) -> ColumnStore | None:
+    """:func:`regular_session_bars` 의 ``store`` 인자 → 캐시(끄면 ``None``).
+
+    Args:
+        store: ``False``/``None`` → 끔, ``True`` → 기본 캐시, 또는 직접 준 store.
+
+    Returns:
+        캐시 또는 ``None``.
+    """
+    if store is None or store is False:
+        return None
+    if store is True:
+        return ColumnStore("regular_session", version=_SESSION_VERSION)
+    return store
 
 
 def _rows_on(
@@ -1056,7 +1251,13 @@ def _restore_close(
 
 
 def _to_regular(
-    conn: Any, out: pd.DataFrame, a: date, b: date, restrict: bool, raw_table: bool
+    conn: Any,
+    out: pd.DataFrame,
+    a: date,
+    b: date,
+    restrict: bool,
+    raw_table: bool,
+    session_store: ColumnStore | bool = False,
 ) -> pd.DataFrame:
     """:func:`load_daily_bars` ``session="regular"`` 의 보정(규칙은 그 독스트링).
 
@@ -1067,6 +1268,7 @@ def _to_regular(
         b: 범위 끝날.
         restrict: 종목을 골라 읽었는지(분봉·원주가 쿼리도 그 종목만).
         raw_table: ``daily_bars``(원 단위 정수 테이블)인지.
+        session_store: :func:`regular_session_bars` ``store``(옵트인 캐시).
 
     Returns:
         보정한 ``out``(:data:`REGULAR_FLAGS` 열 추가).
@@ -1086,7 +1288,7 @@ def _to_regular(
         days = out["date"].to_numpy()[idx]
         lo = max(a, AFTERMARKET_START)
         want = sorted(set(codes)) if restrict else None
-        sess = regular_session_bars(lo, b, codes=want, conn=conn)
+        sess = regular_session_bars(lo, b, codes=want, conn=conn, store=session_store)
         raw = fetch_frame(
             conn,
             f"SELECT code, date, open FROM daily_bars_raw WHERE date >= {sql_literal(lo)} "

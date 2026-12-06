@@ -65,6 +65,32 @@ __all__ = [
 
 #: ``OrderSide`` 같은 인프라 enum 에 의존하지 않으려고 ``"BUY"/"SELL"`` 문자열을 받는다.
 _SELL = "SELL"
+_BUY = "BUY"
+
+
+def _normalize_side(side: str) -> str:
+    """``side`` 를 ``"BUY"``/``"SELL"`` 로 정규화한다(앞뒤 공백·대소문자 무관).
+
+    예전에는 ``side.upper() == "SELL"`` 만 보고 나머지는 전부 매수로 쳤다 — ``"S"``·키움
+    주문 구분 ``"2"``·``"SELL "`` 가 조용히 매수(세금 0, 슬리피지 위)가 되어 결과가
+    낙관적이었다(AUDIT D13).
+    ``costs.impact.trade_cost_bp`` 와 같은 계약으로 맞춘다.
+
+    Args:
+        side: 매매 방향 문자열(``str`` 하위형 Enum 포함).
+
+    Returns:
+        ``"BUY"`` 또는 ``"SELL"``.
+
+    Raises:
+        ValueError: 정규화한 값이 ``"BUY"``/``"SELL"`` 이 아닐 때.
+    """
+    s = str.strip(side).upper() if isinstance(side, str) else ""
+    if s not in (_BUY, _SELL):
+        raise ValueError(
+            f"side must be 'BUY' or 'SELL' (case/whitespace-insensitive), got {side!r}"
+        )
+    return s
 
 #: 2026-01-01 개정 KOSPI 0.05% + 농특세 0.15%. 2차 출처 — ``costs/tax.py`` 참고.
 DEFAULT_KOSPI_TAX_RATE = Decimal("0.0020")
@@ -186,17 +212,19 @@ class KoreanCostModel:
 
         Args:
             price: 원래 가격.
-            side: ``"BUY"``/``"SELL"``(대소문자 무관).
+            side: ``"BUY"``/``"SELL"``(대소문자·앞뒤 공백 무관).
             market: ``Market.parse`` 가 받는 시장 값.
 
         Returns:
             슬리피지를 반영해 호가단위로 내림한 가격.
 
         Raises:
-            ValueError: ``market`` 을 알 수 없을 때(daytrade 의 ``round_to_tick`` 과 동일).
+            ValueError: ``market`` 을 알 수 없거나(daytrade 의 ``round_to_tick`` 과 동일),
+                ``side`` 가 BUY/SELL 이 아닐 때.
         """
+        sell = _normalize_side(side) == _SELL
         slip = price * self._slippage_pct(market)
-        raw_price = price - slip if side.upper() == _SELL else price + slip
+        raw_price = price - slip if sell else price + slip
         return round_to_tick(raw_price)
 
     def commission(self, notional: Decimal) -> Decimal:
@@ -221,14 +249,17 @@ class KoreanCostModel:
 
         Args:
             notional: 체결 대금(원).
-            side: ``"BUY"``/``"SELL"``(대소문자 무관).
+            side: ``"BUY"``/``"SELL"``(대소문자·앞뒤 공백 무관).
             market: ``Market.parse`` 가 받는 시장 값.
             trade_date: 체결일(세율 결정일). ``None`` 이면 오늘(KST).
 
         Returns:
             세금(원). 매수면 0.
+
+        Raises:
+            ValueError: ``side`` 가 BUY/SELL 이 아닐 때.
         """
-        if side.upper() != _SELL:
+        if _normalize_side(side) != _SELL:
             return Decimal("0")
         return notional * self._tax_rate(market, trade_date)
 
@@ -245,12 +276,15 @@ class KoreanCostModel:
         Args:
             price: 주문 가격.
             quantity: 체결 수량.
-            side: ``"BUY"``/``"SELL"``(대소문자 무관).
+            side: ``"BUY"``/``"SELL"``(대소문자·앞뒤 공백 무관).
             market: ``Market.parse`` 가 받는 시장 값.
             trade_date: 체결일(세율 결정일). ``None`` 이면 오늘(KST).
 
         Returns:
             체결가·수수료·세금을 담은 :class:`TradeCost`.
+
+        Raises:
+            ValueError: ``side`` 가 BUY/SELL 이 아니거나 ``market`` 을 알 수 없을 때.
         """
         fill_price = self.apply_slippage(price, side, market)
         notional = fill_price * quantity
