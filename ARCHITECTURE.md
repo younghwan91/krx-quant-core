@@ -13,7 +13,7 @@
              │ market · costs · execution · risk · backtest(+lob) · data · stats · portfolio   │
              │ research(sweep/optuna/evolve) · runtime(kqc CLI)                                │
              └───────────────┬─────────────────────────────────────────────────────────────────┘
-   필수 의존: kiwoom-client>=0.4.0 (호가단위 표 정본) · numpy · pandas
+   필수 의존: kiwoom-client>=0.4.0,<0.6 (호가단위 표 정본) · numpy · pandas
                              │  PyPI 에서 정확히 핀 (krx-quant-core==X.Y.Z)
         ┌────────────────────┼─────────────────────┬──────────────────────────────┐
      scalp-it            daytrade-it            swing-it              quant-airflow 이미지
@@ -311,11 +311,11 @@ SQL 은 패키지 안에서만 조립하고 값은 `sql_literal` 로 검증해 �
 | extra | 패키지 | 쓰는 곳 | 없으면 |
 |---|---|---|---|
 | `fast` | `numba>=0.60` | `_jit.njit` 커널(backtest.lob·crosssectional·ticktime·evolve) | 같은 커널을 파이썬으로 — 숫자는 같고 느리다 |
-| `db` | `psycopg[binary]>=3.1` | `data.db.connect`, `runtime.runindex` | data 층은 psycopg2 로 폴백(둘 다 없으면 안내 ImportError), runindex 는 건너뛰고 JSONL 만 |
+| `db` | `psycopg[binary]>=3.1` | `data.db.connect`, `runtime.runindex` | data 층은 psycopg2 로 폴백(best-effort·CI 미검증 — 어느 extra 에도 없다. 둘 다 없으면 안내 ImportError), runindex 는 건너뛰고 JSONL 만 |
 | `opt` | `optuna>=4.0` | `research.optuna.optuna_search` | 호출 때 ImportError. `run_sweep`(grid)만 쓴다 |
 | `evo` | `cmaes==0.13.1` | `research.evolve.optim`(`FastCMAwM`·`catcmawm`) | `bipop` 호출 때 ImportError. 다른 cmaes 버전이면 `FastCMAwM` 이 라이브러리 ask/tell 로 폴백 |
-| `portfolio` | `cvxpy>=1.5` | `portfolio.optimize` | import 는 되고 `optimize()` 호출 때 안내 ImportError |
-| `dev` | pytest, `ruff==0.16.2`, `cmaes==0.13.1` | 테스트·린트 | — |
+| `portfolio` | `cvxpy>=1.5`, `scipy` | `portfolio.optimize` | import 는 되고 `optimize()` 호출 때 안내 ImportError |
+| `dev` | pytest, `ruff==0.16.2`, `krx-quant-core[evo]`(cmaes 핀은 `evo` 한 곳) | 테스트·린트 | — |
 
 ## 6. 불변 계약
 
@@ -324,7 +324,7 @@ SQL 은 패키지 안에서만 조립하고 값은 `sql_literal` 로 검증해 �
 - **수치 동일성.** 소비 레포가 바이트 동일을 증명하고 옮겨 왔다. 기존 함수의 출력을 바꾸는 변경은 새 옵션·새 함수로 내고
   기본값은 그대로 둔다(예: `load_daily_bars(session="all")` 기본, `OrderManager` 의 소비 레포 규약 스위치). 이식은 원본과의
   무작위·실데이터 대조 테스트를 같이 둔다.
-- **numba = 폴백.** 커널은 numba 부분집합으로만 쓰고 나눗셈은 `_jit.div` 로 맞춘다. CI 의 `test`(`[dev,fast,portfolio]`, 3.11~3.13)와
+- **numba = 폴백.** 커널은 numba 부분집합으로만 쓰고 나눗셈은 `_jit.div` 로 맞춘다. CI 의 `test`(`[dev,fast,portfolio,opt]`, 3.11~3.13)와
   `test-no-numba`(`[dev]`)가 같은 골든(`tests/backtest/lob/_lob_golden*.py`)을 통과해야 하고, `test_lob_numba_parity.py` 가
   `KRX_QUANT_CORE_DISABLE_NUMBA` 를 켠 별도 프로세스 결과와 대조한다. `cache=True` 라 다른 파일의 피호출 커널을 고친 뒤엔 `__pycache__` 의 `*.nbi`/`*.nbc` 를 지운다.
 - **통계는 숫자만.** pass/fail/verdict 키나 bool 판정을 돌려주지 않는다. 합격선은 소비 레포 사전등록 문서 몫이다.

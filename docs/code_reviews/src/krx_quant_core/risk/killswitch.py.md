@@ -162,13 +162,14 @@ backtest.replay(kill_config) → 같은 KillSwitch 로 리플레이(실매매와
 
 ## 7. 리뷰 소견
 
-1. **[Medium] 과거 날짜가 들어와도 리셋되어 같은 날의 킬이 풀릴 수 있다** — `killswitch.py:103-111`
+1. **[Medium] 과거 날짜가 들어와도 리셋되어 같은 날의 킬이 풀릴 수 있다** — `killswitch.py:103-111` — **반영(#50)**
+   - 반영: 옵트인 대신 기본 동작으로 바꿨다(#50 결정 — 리스크를 줄이는 쪽이고 단조 날짜 입력의 출력은 그대로다). `d < day` 는 상태를 건드리지 않고 손익도 더하지 않으며, 경고 로그는 하루에 한 번이다.
    - 문제: `observe` 는 `d != self.day` 면 무조건 리셋한다. D 일에 킬된 뒤 `record_trade(pnl, on=D−1)` 이 한 번 들어오면 `killed=False`, `day=D−1` 이 된다. 다음 `check(D)` 가 다시 리셋하므로 D 일 남은 시간 동안 손익 0·킬 없음 상태로 매수가 재개된다.
    - 트리거: OMS 는 `on = fill.ts.date()`(`oms.py:396`)를 넘긴다. 체결 조회가 전일 체결(예: 전일 미반영분, 타임스탬프 tz 불일치로 날짜가 하루 어긋난 체결)을 돌려주면 이 경로를 탄다. 실제 `poll_fills` 가 그런 행을 돌려주는지는 이 레포에서 확인할 수 없다(guide.md: `poll_fills` 미검증). 상태기계 수준의 결함은 코드로 확인된다.
    - 현재 테스트: `test_daily_reset_clears_counters_and_kill` 은 날짜가 앞으로 가는 경우만 본다.
    - 제안(미적용): `KillSwitchConfig(ignore_past_dates=False)` 같은 opt-in 플래그를 두어 `d < self.day` 를 무시하거나 경고 로그로 돌린다. scalp-it 원본과의 동일성 때문에 기본값은 그대로 둔다. 소비 레포 데몬에서는 켜는 것을 권한다.
 
-2. **[Low] `pnl_krw` 에 NaN 이 들어오면 그날의 손실·반납 트리거가 조용히 꺼진다** — `killswitch.py:123`, `:140`, `:169`, `:175`, `:189`
+2. **[Low → AUDIT M2] `pnl_krw` 에 NaN 이 들어오면 그날의 손실·반납 트리거가 조용히 꺼진다** — **반영(#50, fail-closed `invalid_pnl`)** — `killswitch.py:123`, `:140`, `:169`, `:175`, `:189`
    - 문제: `realized_krw` 가 NaN 이 되면 `NaN ≤ −limit + ε` 와 `NaN ≤ peak·ratio + ε` 가 모두 False 다. 날짜가 바뀔 때까지 일일손실·이익반납 킬이 발동하지 않는다. 연속손절은 `is_loss` 기본 판정 `NaN < −ε` 이 False 라 **승으로 세어** 카운터까지 리셋된다.
    - 트리거: 장부가 체결가 누락으로 `realized=NaN` 을 내는 경우 `record_trade(float('nan'), on=today)`.
    - 제안: `math.isfinite(pnl_krw)` 가 아니면 `ValueError` 를 내거나 fail-closed(킬)한다. 유한 입력에는 출력이 바뀌지 않는다.

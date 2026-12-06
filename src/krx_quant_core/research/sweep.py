@@ -209,7 +209,7 @@ def _run_one(
             return {**cfg, **cached}
     try:
         metrics = objective(cfg)
-    except Exception as exc:  # noqa: BLE001 — 행으로 격리하고 스윕은 계속
+    except Exception as exc:  # 의도적 광범위 except — 행으로 격리하고 스윕은 계속
         return {**cfg, "error": repr(exc)}
     if cache_path is not None:
         # 변환 실패(TypeError)는 행으로 삼키지 않는다 — objective 반환 모양의 버그다.

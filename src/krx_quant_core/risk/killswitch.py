@@ -8,8 +8,14 @@ scalp-it ``realtime/risk_guard.py`` ``RiskGuard`` 에서 **킬 판정만** 뽑�
 * **판정 순서**(:meth:`KillSwitch.check` 한 번에 하나만 발동):
   이익반납 → 수동정지 파일 → 연속손절 → 일일손실. 이미 킬이면 다시 보지 않는다.
 * **킬은 그날 내내 유지된다.** 정지 파일을 지워도, 손실을 만회해도 안 풀린다.
-  날짜가 바뀌어야(:meth:`check`·:meth:`record_trade` 에 다른 날짜가 들어와야) 리셋된다.
+  날짜가 앞으로 가야(:meth:`check`·:meth:`record_trade` 에 더 늦은 날짜가 들어와야) 리셋된다.
 * **첫 관측일은 리셋이 아니다** — 원본 ``_observe_date`` 와 같다.
+* **과거 날짜는 무시한다.** 지금 날짜보다 이른 날짜(늦게 도착한 전일 체결, 시계 역행)는
+  상태를 건드리지 않는다 — 원본은 ``!=`` 로 리셋해, 과거 날짜 하나로 오늘 걸린 킬이 풀렸다
+  (AUDIT D16). 그 날짜로 들어온 손익도 오늘 손익에 더하지 않는다. 경고 로그는 하루에 한 번.
+* **손익이 NaN·inf 면 그날 킬(``invalid_pnl``, fail-closed).** 그대로 더하면 ``realized`` 가
+  NaN 이 되어 손실한도·이익반납 비교가 늘 거짓 — 날짜가 바뀔 때까지 킬이 조용히 꺼진다
+  (AUDIT M2). 유한한 손익·단조 날짜 입력의 출력은 원본과 그대로다.
 * 손실한도 ``loss_limit_krw()``: ``daily_loss_limit_pct`` 가 참이면 ``|자본×pct|``,
   아니면 ``|daily_loss_limit_krw|``. 0 이면 끔.
 * 비교는 원본의 ``_EPS = 1e-9`` 여유를 그대로 둔다(``<= 한도 + eps``).
@@ -30,6 +36,8 @@ scalp-it ``data/pair_STOP`` 은 한 번 보면 그날 끝(고정)이다. 둘 다
 
 from __future__ import annotations
 
+import logging
+import math
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -38,6 +46,7 @@ __all__ = [
     "KILL_CONSECUTIVE",
     "KILL_DAILY_LOSS",
     "KILL_GIVEBACK",
+    "KILL_INVALID_PNL",
     "KILL_MANUAL",
     "KillSwitch",
     "KillSwitchConfig",
@@ -49,8 +58,13 @@ KILL_CONSECUTIVE = "consecutive_losses"
 KILL_MANUAL = "manual_stop"
 #: 정점 이익 대비 반납 하드스톱(scalp-it 천이오 B-3 "50% rule").
 KILL_GIVEBACK = "profit_giveback"
+#: 손익이 NaN/inf — 그대로 더하면 그날 손실한도·이익반납 킬이 영영 안 걸린다(fail-closed).
+#: scalp-it 원본에는 없는 코어 전용 사유다.
+KILL_INVALID_PNL = "invalid_pnl"
 
 _EPS = 1e-9
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -135,20 +149,46 @@ class KillSwitch:
         self.losses: int = 0
         self.killed: bool = False
         self.kill_reason: str = ""
+        # 과거 날짜 경고를 이미 남긴 "오늘" — 늦은 체결이 몰려도 하루에 한 번만 남긴다.
+        self._past_warned_day: date | None = None
 
     # ----- 일일 리셋 ----------------------------------------------------------
 
     def observe(self, on: date) -> None:
-        """날짜를 관측한다. 처음이면 기록만, 바뀌었으면 카운터·킬을 리셋.
+        """날짜를 관측한다. 처음이면 기록만, 앞으로 갔으면 카운터·킬을 리셋.
+
+        지금 날짜보다 이른 날짜는 무시한다(상태 그대로, 경고 로그는 하루에 한 번).
 
         Args:
             on: 관측 날짜. ``datetime`` 이면 날짜 부분만 쓴다.
         """
+        self._observe(on)
+
+    def _observe(self, on: date) -> bool:
+        """:meth:`observe` 본체. 그 날짜가 지금 상태의 날짜인지 돌려준다.
+
+        Args:
+            on: 관측 날짜. ``datetime`` 이면 날짜 부분만 쓴다.
+
+        Returns:
+            관측 뒤 ``on`` 이 지금 날짜(``self.day``)면 True, 무시한 과거 날짜면 False.
+        """
         d = _as_date(on)
         if self.day is None:
             self.day = d
-            return
-        if d != self.day:
+            return True
+        if d < self.day:
+            # 과거 날짜로 리셋하면 오늘 걸린 킬이 풀리고, 다음 오늘 날짜가 또 리셋해
+            # 오늘 손익·연속손절이 0 에서 다시 시작한다(AUDIT D16). 그래서 무시한다.
+            if self._past_warned_day != self.day:
+                self._past_warned_day = self.day
+                _log.warning(
+                    "KillSwitch: 과거 날짜 %s 를 무시한다(지금 %s) — 상태·손익 그대로. "
+                    "같은 날의 이후 과거 날짜 입력은 다시 경고하지 않는다.",
+                    d, self.day,
+                )
+            return False
+        if d > self.day:
             self.day = d
             self.realized_krw = 0.0
             self.peak_realized_krw = 0.0
@@ -157,6 +197,7 @@ class KillSwitch:
             self.losses = 0
             self.killed = False
             self.kill_reason = ""
+        return True
 
     # ----- 기록 --------------------------------------------------------------
 
@@ -167,6 +208,10 @@ class KillSwitch:
         **수익률**(분할 매도가 있었으면 합계 원 손익)로 가르므로, 그 판정을 그대로
         옮기려면 ``is_loss`` 를 명시해 넘긴다.
 
+        ``pnl_krw`` 가 NaN·inf 면 아무것도 더하지 않고 그날 킬(``invalid_pnl``)을 건다.
+        ``on`` 이 지금 날짜보다 이르면 손익·승패를 기록하지 않는다(그날 몫이지 오늘 몫이
+        아니다) — 단 NaN·inf 는 날짜와 무관하게 킬이다(호출부 회계가 깨졌다는 신호).
+
         Args:
             pnl_krw: 이 청산의 실현손익(원).
             on: 청산 날짜.
@@ -175,7 +220,11 @@ class KillSwitch:
         Returns:
             킬 사유 문자열, 킬이 아니면 None.
         """
-        self.observe(on)
+        current = self._observe(on)
+        if not self._pnl_is_finite(pnl_krw, on):
+            return self.kill_reason
+        if not current:
+            return self._refresh()
         self.realized_krw += pnl_krw
         loss = (pnl_krw < -_EPS) if is_loss is None else bool(is_loss)
         if loss:
@@ -192,6 +241,8 @@ class KillSwitch:
         포지션이 아직 안 끝났으니 연속손절 카운터는 건드리지 않는다. 1차 익절로
         카운터가 리셋되면 연속손절 킬이 무력화된다.
 
+        NaN·inf 손익과 과거 날짜는 :meth:`record_trade` 와 같게 다룬다.
+
         Args:
             pnl_krw: 더할 실현손익(원).
             on: 실현 날짜.
@@ -199,9 +250,35 @@ class KillSwitch:
         Returns:
             킬 사유 문자열, 킬이 아니면 None.
         """
-        self.observe(on)
+        current = self._observe(on)
+        if not self._pnl_is_finite(pnl_krw, on):
+            return self.kill_reason
+        if not current:
+            return self._refresh()
         self.realized_krw += pnl_krw
         return self._refresh()
+
+    def _pnl_is_finite(self, pnl_krw: float, on: date) -> bool:
+        """손익이 유한한지 본다. 아니면 그날 킬(fail-closed)을 걸고 False.
+
+        이미 킬이면 처음 사유를 그대로 둔다(킬은 첫 원인을 남긴다).
+
+        Args:
+            pnl_krw: 기록하려던 실현손익(원).
+            on: 호출부가 넘긴 날짜(로그용).
+
+        Returns:
+            유한하면 True, NaN·inf 면 False.
+        """
+        if math.isfinite(pnl_krw):
+            return True
+        _log.error(
+            "KillSwitch: 유한하지 않은 손익 %r (on=%s) — 더하지 않고 킬(%s)",
+            pnl_krw, on, KILL_INVALID_PNL,
+        )
+        if not self.killed:
+            self._trigger(KILL_INVALID_PNL)
+        return False
 
     def force_stop(self) -> None:
         """수동 킬(파일 없이 즉시). 이미 킬이어도 사유를 manual_stop 으로 덮는다."""
@@ -240,7 +317,9 @@ class KillSwitch:
             ``config.stop_file`` 이 있고 그 경로가 존재하면 True.
         """
         sf = self.config.stop_file
-        return bool(sf) and Path(sf).exists()
+        if not sf:  # None·빈 문자열은 끔(Path("") 는 현재 디렉터리라 존재한다)
+            return False
+        return Path(sf).exists()
 
     def _refresh(self) -> str | None:
         """정점을 갱신하고 판정 순서대로 킬 트리거를 본다.
@@ -252,6 +331,11 @@ class KillSwitch:
         cfg = self.config
         self.peak_realized_krw = max(self.peak_realized_krw, self.realized_krw)
         if self.killed:
+            return self.kill_reason
+        # 호출부가 realized_krw 를 직접 놓는 경로(scalp-it RiskGuard setter)로 NaN·inf 가
+        # 들어오면 아래 비교가 전부 거짓이 된다 — 판정할 수 없으니 킬(fail-closed).
+        if not (math.isfinite(self.realized_krw) and math.isfinite(self.peak_realized_krw)):
+            self._trigger(KILL_INVALID_PNL)
             return self.kill_reason
         if (cfg.profit_giveback_ratio > 0
                 and self.peak_realized_krw >= cfg.profit_giveback_min_krw

@@ -282,6 +282,175 @@ def test_infeasible_no_trade_vs_budget(cvx, small):
     np.testing.assert_array_equal(res.weights, w_prev)
 
 
+# ── 이슈 #57 D5: 거래 불가 종목이 이미 어긴 제약(relax_frozen) ─────────────────
+
+
+def _over_cap_case(n: int = 60):
+    """종목 0 이 상한 10% 를 넘긴 12% 로 거래정지 — 나머지는 균등."""
+    w_prev = np.full(n, (1.0 - 0.12) / (n - 1))
+    w_prev[0] = 0.12
+    no_trade = np.zeros(n, bool)
+    no_trade[0] = True
+    return w_prev, no_trade
+
+
+def test_frozen_over_cap_is_infeasible_by_default_and_relaxed_on_opt_in(cvx, small):
+    model, _, alpha, _ = small
+    w_prev, no_trade = _over_cap_case()
+    con = Constraints(max_weight=0.10, no_trade=no_trade)
+
+    base = optimize(alpha, model, w_prev, constraints=con)
+    assert base.status == "infeasible"  # 기본 동작 그대로 — 아무것도 리밸런스하지 않는다
+    np.testing.assert_array_equal(base.weights, w_prev)
+
+    res = optimize(alpha, model, w_prev, constraints=replace(con, relax_frozen=True))
+    assert res.ok, res.status
+    assert res.weights[0] == w_prev[0]  # 거래정지 종목은 그대로
+    assert np.max(res.weights[1:]) <= 0.10 + TOL  # 나머지는 상한을 지킨다
+    assert res.weights.min() >= -TOL
+    assert abs(res.weights.sum() - 1.0) <= TOL
+    assert res.turnover > 0.05  # 나머지는 실제로 리밸런스됐다
+
+
+def test_relax_frozen_does_not_mutate_caller_max_weight(cvx, small):
+    model, _, alpha, _ = small
+    w_prev, no_trade = _over_cap_case()
+    cap = np.full(60, 0.10)
+    optimize(alpha, model, w_prev, constraints=Constraints(max_weight=cap, no_trade=no_trade,
+                                                           relax_frozen=True))
+    np.testing.assert_array_equal(cap, np.full(60, 0.10))
+
+
+def test_frozen_short_in_long_only_book_is_relaxed_on_opt_in(cvx, small):
+    model, _, alpha, _ = small
+    w_prev = np.full(60, 1.02 / 59)
+    w_prev[0] = -0.02
+    no_trade = np.arange(60) == 0
+    con = Constraints(no_trade=no_trade)
+    assert optimize(alpha, model, w_prev, constraints=con).status == "infeasible"
+    res = optimize(alpha, model, w_prev, constraints=replace(con, relax_frozen=True))
+    assert res.ok, res.status
+    assert res.weights[0] == -0.02
+    assert res.weights[1:].min() >= -TOL
+
+
+def test_frozen_over_sector_band_is_relaxed_on_opt_in(cvx, small):
+    model, labels, alpha, bench = small
+    g = labels[0]
+    in_g = labels == g
+    b_g = bench[in_g].sum()
+    w_prev = bench.copy()
+    # 종목 0 을 업종 밴드 위로(b_g + 0.02 + 0.03) 얼리고 나머지를 줄여 Σw = 1 로.
+    target = b_g + 0.05
+    w_prev[0] = target
+    rest = np.arange(60) != 0
+    w_prev[rest] *= (1.0 - target) / w_prev[rest].sum()
+    no_trade = np.arange(60) == 0
+    con = Constraints(sector=labels, benchmark=bench, sector_band=0.02, no_trade=no_trade)
+
+    assert optimize(alpha, model, w_prev, constraints=con).status == "infeasible"
+    res = optimize(alpha, model, w_prev, constraints=replace(con, relax_frozen=True))
+    assert res.ok, res.status
+    w = res.weights
+    assert w[0] == target
+    assert w[in_g].sum() <= target + TOL  # 그 업종엔 더 사지 않는다
+    for h in np.unique(labels):
+        if h != g:
+            m = labels == h
+            assert abs(w[m].sum() - bench[m].sum()) <= 0.02 + TOL, h
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "allow_cash", "max_weight", "sector", "beta_explicit", "beta_predicted", "style",
+        "industry_exposure", "turnover", "participation", "no_buy", "no_trade",
+    ],
+)
+def test_relax_frozen_is_identical_when_frozen_names_violate_nothing(cvx, small, case):
+    # 위반이 없으면 문제가 바이트 그대로 — 플래그를 켜도 결과가 비트 단위로 같다.
+    model, labels, alpha, bench, adv, vol, w_prev = case_inputs(small)
+    con = constraint_cases(model, labels, bench, w_prev)[case]
+    if con.no_trade is None:
+        no_trade = np.zeros(60, bool)
+        no_trade[np.argsort(w_prev)[:4]] = True
+        con = replace(con, no_trade=no_trade)
+    kw = {"aum": AUM, "adv_value": adv, "daily_vol": vol, "risk_aversion": LAM}
+    a = optimize(alpha, model, w_prev, constraints=con, **kw)
+    b = optimize(alpha, model, w_prev, constraints=replace(con, relax_frozen=True), **kw)
+    assert a.status == b.status
+    np.testing.assert_array_equal(a.weights, b.weights)
+    assert (a.expected_alpha, a.expected_risk, a.est_cost, a.turnover, a.exposures) == (
+        b.expected_alpha, b.expected_risk, b.est_cost, b.turnover, b.exposures
+    )
+
+
+def test_relax_frozen_leaves_budget_infeasibility_alone(cvx, small):
+    model, _, alpha, bench = small
+    w_prev = bench * 0.5
+    con = Constraints(no_trade=np.ones(60, bool), relax_frozen=True)
+    res = optimize(alpha, model, w_prev, constraints=con)
+    assert not res.ok
+    np.testing.assert_array_equal(res.weights, w_prev)
+
+
+# ── 이슈 #57 D7: 반정부호가 아닌 F(clip_negative_eigs) ──────────────────────────
+
+
+def _non_psd_model(n: int = 30) -> StandInModel:
+    """market·업종 A·B. A·B 이력이 안 겹쳐 0 으로 채운 상관 — 행렬식 −0.62.
+
+    ``docs/code_reviews/src/krx_quant_core/risk/factor_model.py.md`` §7 소견 1 의 반례.
+    """
+    corr = np.array([[1.0, 0.9, 0.9], [0.9, 1.0, 0.0], [0.9, 0.0, 1.0]])
+    F = 1e-4 * corr
+    X = np.zeros((n, 3))
+    X[:, 0] = 1.0
+    X[: n // 2, 1] = 1.0
+    X[n // 2 :, 2] = 1.0
+    D = np.random.default_rng(3).uniform(1e-4, 9e-4, n)
+    return StandInModel(X, F, D, ["market", "A", "B"])
+
+
+def test_non_psd_F_raises_by_default_with_cause_and_option(cvx):
+    model = _non_psd_model()
+    assert np.linalg.eigvalsh(model.F).min() < -1e-6
+    alpha = np.random.default_rng(4).normal(0, 4e-4, 30)
+    with pytest.raises(ValueError, match="F 가 반정부호가 아니다") as exc:
+        optimize(alpha, model, None)
+    assert "clip_negative_eigs=True" in str(exc.value)
+    assert "ewma_cov" in str(exc.value)
+
+
+def test_non_psd_F_solves_with_clip_and_matches_projected_model(cvx):
+    model = _non_psd_model()
+    alpha = np.random.default_rng(4).normal(0, 4e-4, 30)
+    res = optimize(alpha, model, None, clip_negative_eigs=True)
+    assert res.ok, res.status
+    assert abs(res.weights.sum() - 1.0) <= TOL and res.weights.min() >= -TOL
+
+    evals, evecs = np.linalg.eigh(model.F)
+    F_psd = (evecs * np.clip(evals, 0.0, None)) @ evecs.T
+    F_psd = 0.5 * (F_psd + F_psd.T)
+    ref = optimize(alpha, replace(model, F=F_psd), None)
+    assert ref.ok
+    np.testing.assert_allclose(res.weights, ref.weights, atol=1e-9)
+    assert res.expected_risk == pytest.approx(ref.expected_risk, rel=1e-9)
+
+
+def test_clip_negative_eigs_is_identical_on_psd_F(cvx, small):
+    model, labels, alpha, bench = small
+    con = Constraints(max_weight=0.05, sector=labels, benchmark=bench, sector_band=0.02,
+                      beta_bounds=(0.97, 1.02))
+    a = optimize(alpha, model, bench, constraints=con)
+    b = optimize(alpha, model, bench, constraints=con, clip_negative_eigs=True)
+    assert a.ok and b.ok
+    np.testing.assert_array_equal(a.weights, b.weights)
+    assert (a.expected_alpha, a.expected_risk, a.est_cost, a.turnover, a.exposures) == (
+        b.expected_alpha, b.expected_risk, b.est_cost, b.turnover, b.exposures
+    )
+
+
 def test_input_errors_raise(cvx, small):
     model, labels, alpha, bench = small
     with pytest.raises(ValueError, match="benchmark"):
