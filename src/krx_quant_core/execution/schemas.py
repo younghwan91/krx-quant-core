@@ -18,12 +18,15 @@ __all__ = [
     "FillEventRow",
     "FillJournalRow",
     "FillLogRow",
+    "KillStateRow",
     "ModifyBody",
+    "OmsStateSnapshot",
     "OrderBody",
     "OrderLogLine",
     "OrderLogRow",
     "OrderRecord",
     "PollFailedLogRow",
+    "StateRestoreLogRow",
 ]
 
 
@@ -138,9 +141,29 @@ class PollFailedLogRow(TypedDict):
     error: str
 
 
+class StateRestoreLogRow(TypedDict):
+    """``OrderManager(state_path=...)`` 가 생성 때 남기는 재시작 복원 결과 한 줄(옵트인).
+
+    값은 :class:`~.oms_state.RestoreReport` 와 같다. ``state_day`` 는 파일이 저장된 날(ISO,
+    읽지 못했으면 null), ``own_orders``·``open_realized`` 는 되살린 **개수**다. ``error`` 는
+    ``status == "corrupt"`` 일 때만 실린다.
+    """
+
+    ts: str
+    event: Literal["state_restore"]
+    status: Literal["restored", "stale", "missing", "corrupt"]
+    state_day: str | None
+    own_orders: int
+    open_realized: int
+    kill: Literal["none", "restored", "escalated", "kept"]
+    error: NotRequired[str]
+
+
 #: order_log JSONL 한 줄이 될 수 있는 모양 전부. ``event`` 키가 있으면 이벤트 줄, 없으면
 #: 주문 줄(:class:`OrderLogRow`)이다.
-OrderLogLine = OrderLogRow | FillEventRow | FailureLogRow | PollFailedLogRow
+OrderLogLine = (
+    OrderLogRow | FillEventRow | FailureLogRow | PollFailedLogRow | StateRestoreLogRow
+)
 
 
 # ── 장부 journal(PositionBook journal JSONL) ─────────────────────────────────────
@@ -158,3 +181,37 @@ class FillJournalRow(TypedDict):
     qty: int
     price: int
     ts: str
+
+
+# ── OMS 상태 파일(OrderManager state_path, 재시작 복원) ─────────────────────────────
+
+
+class KillStateRow(TypedDict):
+    """상태 파일의 ``kill`` 값 — :class:`~krx_quant_core.risk.killswitch.KillSwitch` 공개 필드.
+
+    ``day`` 는 킬스위치가 마지막으로 관측한 날(ISO, 관측 전이면 null)이다.
+    """
+
+    day: str | None
+    realized_krw: float
+    peak_realized_krw: float
+    consecutive_losses: int
+    wins: int
+    losses: int
+    killed: bool
+    kill_reason: str
+
+
+class OmsStateSnapshot(TypedDict):
+    """``OrderManager(state_path=...)`` 상태 파일 한 개(JSON). 재시작 복원의 정본이다.
+
+    ``day`` 는 저장한 날(매니저 시계 날짜, ISO). ``own_orders`` 는 정규화한 주문번호(정렬),
+    ``open_realized`` 는 종목 → 분할 청산 누적 손익(원), ``kill`` 은 킬스위치가 없으면 null.
+    키·타입을 바꾸면 :data:`~.oms_state.STATE_VERSION` 을 올린다 — 모르는 버전은 손상으로 본다.
+    """
+
+    version: int
+    day: str
+    own_orders: list[str]
+    open_realized: dict[str, float]
+    kill: KillStateRow | None
