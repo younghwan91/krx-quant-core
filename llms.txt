@@ -20,8 +20,9 @@ Rules for writing code against this library:
 
 - [README (한국어)](https://raw.githubusercontent.com/younghwan91/krx-quant-core/main/README.md): quick start, module table, the pitfalls it removes, consumers
 - [README (English)](https://raw.githubusercontent.com/younghwan91/krx-quant-core/main/README.en.md): the same, in English
-- [Guide (한국어)](https://raw.githubusercontent.com/younghwan91/krx-quant-core/main/docs/guide.md): measured price limits, tax schedule, run ledger and OOS lock, live-trading safety rules, LOB fill assumptions, edge tests, data layer, sweep and evolution, development, roadmap
+- [Guide (한국어)](https://raw.githubusercontent.com/younghwan91/krx-quant-core/main/docs/guide.md): measured price limits, tax schedule, run ledger and OOS lock, live-trading safety rules, LOB fill assumptions, edge tests, data layer, sweep and evolution, development
 - [Guide (English)](https://raw.githubusercontent.com/younghwan91/krx-quant-core/main/docs/guide.en.md): the same, in English
+- [Roadmap (한국어)](https://raw.githubusercontent.com/younghwan91/krx-quant-core/main/ROADMAP.md): remaining work by priority (P1–P3) with rationale and done criteria, architecture directions
 
 ## Optional
 

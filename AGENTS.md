@@ -5,7 +5,7 @@
 KRX 퀀트 공용 코어(시장 규칙·비용·주문 가드·검증 통계·백테스트 엔진·데이터 층·진화 엔진). **전략은 여기 두지 않는다.**
 소비 레포(scalp-it·daytrade-it·swing-it, Airflow 이미지)가 `krx-quant-core==X.Y.Z` 로 **정확히 핀**해 PyPI 에서 받는다 —
 여기 main 에 머지해도 소비 레포는 릴리스·핀 올림 전까지 안 바뀐다. 모듈 설명은 `README.md`, 구조·데이터 흐름·외부 연동 명세는
-`ARCHITECTURE.md`, 안전 규칙·상세 가이드·로드맵은 `docs/guide.md`, 알려진 결함과 패치 로드맵은 `AUDIT_MASTER.md`.
+`ARCHITECTURE.md`, 안전 규칙·상세 가이드는 `docs/guide.md`, 남은 작업·우선순위는 `ROADMAP.md`, 알려진 결함과 패치 초안은 `AUDIT_MASTER.md`.
 
 ## 아키텍처 한눈에
 
@@ -114,6 +114,7 @@ numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `git push` �
 
 - `ARCHITECTURE.md` — 디렉토리 구조·데이터 흐름·의존 그래프·외부 연동/환경 변수 명세.
 - `AUDIT_MASTER.md` — 정적 감사 결과와 우선순위별 패치 로드맵(아직 적용 안 된 제안 포함).
+- `ROADMAP.md` — 남은 작업의 우선순위(P1~P3)·완료 기준·추적 이슈(#50~#59), 아키텍처 확장 방향.
 - `docs/superpowers/specs/` — 버전별 설계(왜 이렇게 만들었나). 해당 모듈을 크게 바꿀 때 먼저 읽는다.
 - `docs/superpowers/plans/` — 구현 계획 기록.
 - `docs/diagrams/` — archify 로 그린 프로세스 그래프(후보 `*.json` 이 원본, `*.html` 은 렌더 결과). 스킬은
