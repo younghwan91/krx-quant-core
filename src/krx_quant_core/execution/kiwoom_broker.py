@@ -53,8 +53,10 @@ message, response)`` 를 던진다(``base.py`` ``_check_return_code``) — 즉
   확인 안 됐다. ``io_tp_nm``·``sell_tp_nm``(사람이 읽는 "매수"/"매도" 텍스트로
   추정) 다음 ``sell_tp``(코드값 — 키움 관례상 ``"1"``\\=매도·``"2"``\\=매수로
   추정, 이것도 미확인)를 순서대로 본다(:func:`_side_from_row`). **어느 후보도
-  판별이 안 되면 그 행은 조용히 버린다(절대 추측하지 않는다)** —
-  ``KiwoomBroker.skipped_rows`` 로 몇 건 버렸는지 셀 수 있다. ``trde_tp`` 는
+  판별이 안 되면 그 행은 버린다(절대 추측하지 않는다)** —
+  ``KiwoomBroker.skipped_rows`` 로 몇 건 버렸는지 셀 수 있다. 체결(``ka10076``)
+  은 버린 증분마다 경고 로그(주문번호·수량·종목·판별값)를 남긴다 — 커서는 이미
+  넘어가 그 체결은 다시 나오지 않고 장부·킬 밖에 남기 때문이다. ``trde_tp`` 는
   후보에서 뺐다 — 이건 매매구분이 아니라 **주문유형**(``"0"``\\=보통/지정가
   같은) 텍스트("보통" 등)라 매수/매도 판별에 못 쓴다.
 * ``ka10075`` 지정가 필드명 ``ord_pric`` — 브리프 지시값, 실호출 미확인.
@@ -76,11 +78,16 @@ message, response)`` 를 던진다(``base.py`` ``_check_return_code``) — 즉
 * ``ka10075``(미체결) 행이 있는데 **전부** 매수/매도 판별에 실패하면 경고 로그를
   남긴다. 조용히 빈 목록이 되면 걸린 매도 잔량 예약이 0 이 되어 중복 청산 주문이
   나간다 — 이게 실패 모드다.
+
+``poll_fills``·``prime`` 은 브로커 안의 잠금으로 직렬화된다 — 누적 기준선
+(``_cum_filled``)을 읽고 고치는 사이에 다른 스레드가 끼면 같은 증분을 두 번 낸다.
+제출·취소는 이 잠금을 잡지 않는다(주문 직렬화는 ``OrderManager`` 몫).
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any
@@ -192,6 +199,8 @@ class KiwoomBroker:
         #: (키움 체결 조회는 당일 기준이라, 전날 누적을 들고 있으면 다음날 첫
         #: 체결의 증분이 음수/0 으로 계산될 수 있다).
         self._fills_date: date | None = None
+        #: poll_fills·prime 직렬화 — 누적 기준선 읽기→갱신이 원자적이어야 한 체결을 두 번 안 낸다.
+        self._fills_lock = threading.Lock()
         #: 매수/매도를 판별 못 해 버린 행 수(디버깅·모니터링용 카운터).
         self.skipped_rows: int = 0
 
@@ -435,10 +444,11 @@ class KiwoomBroker:
         """
         if not self._fills_enabled():
             return
-        now = now_kst()
-        self._reset_if_new_day(now)
-        resp = self._read(self._api.account.filled_orders, **_FILLED_QUERY_BODY)
-        self._diff_fills(resp, emit=False, ts=now)
+        with self._fills_lock:
+            now = now_kst()
+            self._reset_if_new_day(now)
+            resp = self._read(self._api.account.filled_orders, **_FILLED_QUERY_BODY)
+            self._diff_fills(resp, emit=False, ts=now)
 
     def poll_fills(self) -> list[Fill]:
         """``ka10076`` 체결요청 → 지난 호출 이후 새로 늘어난 체결만 :class:`Fill` 로.
@@ -458,10 +468,11 @@ class KiwoomBroker:
         """
         if not self._fills_enabled():
             return []
-        now = now_kst()
-        self._reset_if_new_day(now)
-        resp = self._read(self._api.account.filled_orders, **_FILLED_QUERY_BODY)
-        return self._diff_fills(resp, emit=True, ts=now)
+        with self._fills_lock:
+            now = now_kst()
+            self._reset_if_new_day(now)
+            resp = self._read(self._api.account.filled_orders, **_FILLED_QUERY_BODY)
+            return self._diff_fills(resp, emit=True, ts=now)
 
     def _fills_enabled(self) -> bool:
         """체결 조회를 켜도 되는가. 꺼져 있으면 처음 한 번 경고 로그를 남긴다.
@@ -526,6 +537,20 @@ class KiwoomBroker:
                 side = _side_from_row(last)
                 if not code or side is None:
                     self.skipped_rows += 1
+                    # 기준선은 아래에서 전진한다 — 이 증분은 다시 나오지 않으니 흔적을 남긴다.
+                    _log.warning(
+                        "poll_fills: ka10076 체결 판별 실패 — ord_no=%s qty=%d stk_cd=%r "
+                        "code=%r side=%r(io_tp_nm=%r sell_tp_nm=%r sell_tp=%r). "
+                        "장부·킬스위치에 반영하지 않는다 — 대사 필요",
+                        raw_ord_no,
+                        delta,
+                        last.get("stk_cd"),
+                        code,
+                        side,
+                        last.get("io_tp_nm"),
+                        last.get("sell_tp_nm"),
+                        last.get("sell_tp"),
+                    )
                 else:
                     fills.append(
                         Fill(

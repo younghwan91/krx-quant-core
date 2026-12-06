@@ -126,7 +126,12 @@ engine.feed(Quote(now_kst(), "005930", 70_000, 70_100))   # Call on every WebSoc
 - **`OrderManager.reconcile()` never submits orders.** It only reports discrepancies between the local book and `broker.holdings()` — a human decides which is right.
 - **Consumer-repo convention switches.** Defaults follow all principles above; daemon-specific legacy conventions are opt-in:
   `preorder_holdings_check` (check holdings right before buying, fail-closed on error), `guard_sells` (apply guard/counts to exits),
-  `count_rejected` (count at guard pass time), `loss_eps` (`1e-9` treating breakeven as a win).
+  `count_rejected` (count at guard pass time), `loss_eps` (`1e-9` treating breakeven as a win),
+  `invalid_body_blocked` (an `InvalidOrderBody` raised before the POST becomes BLOCKED `invalid_body: …` instead of UNKNOWN and is not counted).
+- **`OrderManager` is serialized.** `buy`, `sell`, `cancel`, `sync` and `reconcile` run under one manager lock, so a timer-thread
+  `sync` cannot read the fill of an in-flight `buy` before it is registered in `own_orders` (and send it to `foreign_fills`), and two
+  `sync` calls cannot apply the same cumulative fill twice. The lock only orders calls; it never resubmits. Fills that `poll_fills`
+  drops because the side or code is unknown are logged as a warning (`poll_fills: ka10076 …`) — the cursor has moved, so reconcile them.
 
 ## Fill Assumptions (`backtest.lob`)
 
