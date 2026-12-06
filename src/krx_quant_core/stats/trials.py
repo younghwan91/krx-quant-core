@@ -79,8 +79,8 @@ def record_trials(
         if note:
             row["note"] = note
         # default=str — 지문(config_fingerprint)과 같은 규칙. 없으면 np.int64·date 가
-        # 든 config 가 TypeError 를 내고, start_run(final=True) 은 FINAL.lock 을 쓴 뒤라 OOS 만 소진된다.
-        # 지금 직렬화되는 행은 바이트 그대로다.
+        # 든 config 가 TypeError 를 내고, start_run(final=True) 은 FINAL.lock 을
+        # 쓴 뒤라 OOS 만 소진된다. 지금 직렬화되는 행은 바이트 그대로다.
         lines.append(json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
     if lines:
         path.parent.mkdir(parents=True, exist_ok=True)
