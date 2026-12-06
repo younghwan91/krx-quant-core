@@ -34,6 +34,7 @@ from typing import Any
 import numpy as np
 
 from krx_quant_core.runtime.gitstate import git_dirty, git_head
+from krx_quant_core.stats.schemas import TrialRow
 from krx_quant_core.stats.trials import read_trials, record_trial
 
 from .schemas import PairedDiff, RaceLogRow, SeedSummary
@@ -139,7 +140,7 @@ class EvoLedger:
         return record_trial(self.label, cfg, logs_dir=self.logs_dir,
                             note=f"진화 후보 {pre[reg]['candidate']} 결과")
 
-    def rows(self) -> list[dict]:
+    def rows(self) -> list[TrialRow]:
         """이 label 의 원장 줄 전부.
 
         Returns:

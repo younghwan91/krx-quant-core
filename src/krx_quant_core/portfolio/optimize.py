@@ -30,7 +30,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -408,7 +408,9 @@ def optimize(
         if c_abs is None:
             return 0.0
         ad = np.abs(dw)
-        return float(c_abs @ ad + h_lin @ dw + k_imp @ ad**1.5)
+        # c_abs·h_lin·k_imp 는 함께 채워진다 — c_abs 가 있으면 나머지도 있다.
+        h_arr, k_arr = cast(np.ndarray, h_lin), cast(np.ndarray, k_imp)
+        return float(c_abs @ ad + h_arr @ dw + k_arr @ ad**1.5)
 
     def result(w: np.ndarray, status: str, solver_name: str) -> OptResult:
         """비중 ``w`` 에서 잰 값으로 :class:`OptResult` 를 만든다.
@@ -538,7 +540,7 @@ def optimize(
         risk = cp.sum_squares(G @ y) + cp.sum_squares(cp.multiply(np.sqrt(D), w))
         objective = a @ w - 0.5 * risk_aversion * risk
         if c_abs is not None and m:
-            objective = objective - (c_abs[free] @ cp.abs(d) + h_lin[free] @ d)
+            objective = objective - (c_abs[free] @ cp.abs(d) + cast(np.ndarray, h_lin)[free] @ d)
             if use_cone:
                 # 에피그래프: t_i^{2/3}·s^{1/3} ≥ |Δw_i| ⇔ √s·t_i ≥ |Δw_i|^{3/2} (3차원 거듭제곱
                 # 원뿔, 정확). cp.power(cp.abs(Δw), 1.5) 의 SOC 분해는 Δw=0(거래 안 함) 꼭짓점에서
@@ -563,9 +565,12 @@ def optimize(
                 gap = sector[0] @ w - sector[1]
                 cons += [gap <= sector_hi, gap >= -band]
         if beta is not None:
-            cons += _bounded(beta @ w, con.beta_bounds, "beta_bounds")
+            # beta 는 beta_bounds 가 있을 때만 만든다 — None 이 아니다.
+            cons += _bounded(beta @ w, cast(Bounds, con.beta_bounds), "beta_bounds")
         for fname, j in style_idx.items():
-            cons += _bounded(y[j], con.style_bounds[fname], f"style_bounds[{fname}]")
+            # style_idx 는 style_bounds 의 키로만 채운다 — 여기선 None 이 아니다.
+            style_bounds = cast(Mapping[str, Bounds], con.style_bounds)
+            cons += _bounded(y[j], style_bounds[fname], f"style_bounds[{fname}]")
         if m:
             if con.max_turnover is not None:
                 cons.append(cp.sum(cp.abs(d)) <= con.max_turnover)

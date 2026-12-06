@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 __all__ = [
     "PerformanceMetrics",
@@ -82,7 +82,9 @@ class Trade:
         if not self.closed:
             return 0.0
         sign = 1.0 if self.side == "long" else -1.0
-        return (float(self.exit_price) - float(self.entry_price)) * float(self.qty) * sign
+        # closed 가 exit_price 의 None 을 이미 걸렀다 — mypy 는 property 너머를 좁히지 못한다.
+        exit_price = cast(float, self.exit_price)
+        return (float(exit_price) - float(self.entry_price)) * float(self.qty) * sign
 
     @property
     def gross_return(self) -> float:
@@ -90,7 +92,8 @@ class Trade:
         if not self.closed or not self.entry_price:
             return 0.0
         sign = 1.0 if self.side == "long" else -1.0
-        return (float(self.exit_price) - float(self.entry_price)) / float(self.entry_price) * sign
+        exit_price = cast(float, self.exit_price)  # closed 가 None 을 걸렀다(위와 같음)
+        return (float(exit_price) - float(self.entry_price)) / float(self.entry_price) * sign
 
 
 @dataclass(frozen=True)
@@ -259,7 +262,8 @@ def performance_metrics(
     winning = [t for t in closed if pnl_of[id(t)] > 0]
     losing = [t for t in closed if pnl_of[id(t)] < 0]
 
-    total_pnl = sum(pnl_of[id(t)] for t in closed)
+    # closed 가 비면 sum 은 int 0 을 돌려준다(그대로 total_return 에 실린다 — 기존 동작).
+    total_pnl: Decimal | int = sum(pnl_of[id(t)] for t in closed)
     total_return_pct = total_pnl / initial_capital
 
     days = (end_date - start_date).days
@@ -273,7 +277,7 @@ def performance_metrics(
     win_rate = len(winning) / len(closed) if closed else 0
 
     gross_profit = sum(pnl_of[id(t)] for t in winning)
-    gross_loss = abs(sum(pnl_of[id(t)] for t in losing))
+    gross_loss = cast("Decimal | int", abs(sum(pnl_of[id(t)] for t in losing)))
     profit_factor = gross_profit / gross_loss if gross_loss > 0 else Decimal("inf")
 
     avg_win = gross_profit / len(winning) if winning else Decimal("0")
@@ -321,7 +325,8 @@ def performance_metrics(
             )
 
     return PerformanceMetrics(
-        total_return=total_pnl,
+        # 청산 트레이드가 없으면 int 0 이 실린다 — Decimal 로 바꾸면 출력 타입이 달라진다.
+        total_return=total_pnl,  # type: ignore[arg-type]
         total_return_pct=Decimal(str(round(float(total_return_pct), 4))),
         annualized_return=Decimal(str(round(annualized, 4))),
         sharpe_ratio=Decimal(str(round(sharpe, 2))),

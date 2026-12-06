@@ -21,10 +21,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+
+if TYPE_CHECKING:
+    # 타입 검사 때만 — 런타임엔 stats 가 backtest 패키지를 끌어오지 않는다(아래 지연 import 참고).
+    from ..backtest.schemas import RankICResult
 
 __all__ = ["ic_decay", "rolling_ic", "signal_turnover"]
 
@@ -38,7 +42,7 @@ def _ic_series(
     horizon: int,
     trade_value: np.ndarray | None,
     rank_ic_kwargs: dict,
-) -> dict:
+) -> RankICResult:
     """지평 하나의 ``rank_ic`` 를 일별 IC 열과 함께 부른다.
 
     Args:

@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -77,7 +78,7 @@ def eligible_rows(rows: Sequence[Row], *, key: str, n_key: str, min_n: int) -> l
     """
     out = []
     for r in rows:
-        n = r.get(n_key, 0)
+        n: Any = r.get(n_key, 0)  # 행 값은 object — 비교는 호출자가 준 숫자에 맡긴다
         v = r.get(key)
         if n is None or n < min_n or v is None or v != v:  # v != v 는 NaN 검사
             continue

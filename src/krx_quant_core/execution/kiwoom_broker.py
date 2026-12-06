@@ -93,7 +93,7 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from ..market.codes import normalize_code
 from ..market.session import now_kst
@@ -125,7 +125,7 @@ _FILLED_QUERY_BODY: dict[str, str] = {
 
 #: 매수/매도 코드값 판별(``sell_tp``). 키움 관례상 ``1``\\=매도·``2``\\=매수로
 #: 추정 — 실호출 미확인(모듈 docstring 참고).
-_SELL_TP_CODES = {"1": "sell", "2": "buy"}
+_SELL_TP_CODES: dict[str, Literal["buy", "sell"]] = {"1": "sell", "2": "buy"}
 
 
 def _first(row: dict[str, Any], *keys: str) -> Any:
@@ -148,7 +148,7 @@ def _first(row: dict[str, Any], *keys: str) -> Any:
     return None
 
 
-def _side_from_row(row: dict[str, Any]) -> str | None:
+def _side_from_row(row: dict[str, Any]) -> Literal["buy", "sell"] | None:
     """미체결/체결 행에서 매수/매도를 판별한다. 모르면 ``None``(절대 추측 안 함).
 
     **미검증** — 모듈 docstring "미검증 필드" 참고.

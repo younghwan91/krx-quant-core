@@ -27,7 +27,7 @@ import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -208,7 +208,10 @@ def _make_fast_cls() -> type:
     fast_ok = cmaes.__version__ in _FAST_VERSIONS
     no_scipy = _cmawm.chi2_ppf is _stats.chi2_ppf
 
-    class _FastCMAwM(cmaes.CMAwM):
+    # 지연 import 한 모듈 객체(ModuleType)의 속성은 mypy 가 기반 클래스로 못 읽는다 — Any 로 받는다.
+    cmawm_base: Any = cmaes.CMAwM
+
+    class _FastCMAwM(cmawm_base):
         """``cmaes.CMAwM`` 와 비트 동일한 궤적을 내는 일괄 ``ask``·가속 ``tell``.
 
         Attributes:
@@ -373,6 +376,10 @@ class _Backend:
 
     opt: Any
     population_size: int
+
+    if TYPE_CHECKING:
+        # 하위 클래스마다 구현한다 — 런타임 기반 클래스엔 두지 않는다(타입 검사용 선언만).
+        def ask_batch(self, k: int) -> tuple[np.ndarray, list[Any]]: ...
 
     def tell(self, tokens: Sequence[Any], values: np.ndarray | Sequence[float]) -> float:
         """라이브러리 ``tell`` 에 (토큰, −값) 목록을 넘기고 세대 최고값을 돌려준다.
@@ -717,7 +724,8 @@ def bipop(evaluate: Callable, space: Space | None = None, *, budget: int, seed: 
     cov0 = np.diag(scale ** 2)
     if backend == "catcmawm" and space is None:
         raise ValueError("catcmawm 는 Space 가 필요하다(범주형 묶음을 알아야 한다)")
-    dim_eff = len(space.genes) if backend == "catcmawm" else dim
+    # catcmawm 이면 위에서 space None 을 이미 막았다 — mypy 는 이 상관을 못 본다.
+    dim_eff = len(cast(Space, space).genes) if backend == "catcmawm" else dim
     rng = np.random.default_rng(seed)
     lam0 = 4 + int(3 * math.log(dim_eff))
     memo: dict = {}

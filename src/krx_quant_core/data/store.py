@@ -22,7 +22,7 @@ import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -199,7 +199,7 @@ class ColumnStore:
             열 이름 → 배열.
         """
         d = self.path(key) / f"g{gen}"
-        mode = "r" if mmap else None
+        mode: Literal["r"] | None = "r" if mmap else None
         out = {
             c: np.load(d / f"{_safe(c)}.npy", mmap_mode=mode, allow_pickle=False) for c in columns
         }

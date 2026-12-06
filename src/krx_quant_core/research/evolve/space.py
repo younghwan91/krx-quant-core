@@ -292,7 +292,8 @@ class Space:
         self.dim = self.n_cont + len(self.ordinals)
         self._vocab: dict[str, tuple] = {}
         self._codes: dict[str, np.ndarray] = {}
-        for g in (*self.choices, *self.ordinals):
+        coded: tuple[Choice | Ordinal, ...] = (*self.choices, *self.ordinals)
+        for g in coded:
             self._vocab[g.name], self._codes[g.name] = _vocab(g.levels, g.extra)
         self._real_cols = np.array([self.col[g.name] for g in self.reals], np.int64)
         self._real_lo = np.array([g.lo for g in self.reals], float)
@@ -441,6 +442,7 @@ class Space:
             R[off] = np.nan
             G[:, self._real_cols] = R
         j = nr
+        g: Choice | Ordinal  # 아래 두 루프가 같은 이름을 쓴다
         for g in self.choices:
             k = len(g.levels)
             G[:, self.col[g.name]] = self._codes[g.name][np.argmax(X[:, j:j + k], axis=1)]
@@ -519,6 +521,7 @@ class Space:
             배치 벡터.
         """
         v: list[float] = []
+        gene: Gene  # 아래 세 루프가 같은 이름을 쓴다
         for gene in self.reals:
             val = g.get(gene.name)
             if val is None:
