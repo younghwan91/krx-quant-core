@@ -33,7 +33,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | H5 | High | 공유 계좌에서 다른 데몬의 매도 잔량이 내 장부 포지션 청산을 막는다 | `execution/oms.py:307-313, 437-447` | 옵트인 | **반영(옵트인)** |
 | H6 | High | numpy 정수·날짜 config 가 시행 원장 쓰기에서 죽어 `final=True` 의 OOS 가 기록 없이 소진된다 | `stats/trials.py:81`, `runtime/runs.py:128-131` | 지금 실패하는 입력만 | **반영** |
 | M1 | Medium | `OrderManager` 에 잠금이 없다 — 타이머 `sync()` 배선에서 내 체결이 foreign 으로 새거나 두 번 반영된다 | `execution/oms.py:263-271, 380-385` | 없음 | `fills_verified=True` 전 필수 |
-| M2 | Medium | 손익 NaN 하나가 그날 손실한도·이익반납 킬을 끈다 | `risk/killswitch.py:115-141` | NaN 입력만 | 제안 |
+| M2 | Medium | 손익 NaN 하나가 그날 손실한도·이익반납 킬을 끈다 | `risk/killswitch.py:115-141` | NaN 입력만 | **반영** |
 | M3 | Medium | `rank_tilt_backtest` 가 미래 수익 존재 여부로 유니버스를 고른다(생존 편향) | `backtest/crosssectional.py:107-108` | 옵트인 | 제안 |
 | M4 | Medium | `staggered_tranche_backtest` 가 신호와 같은 종가에 진입할 수 있다 | `backtest/crosssectional.py:226-238` | 옵트인 | 제안 |
 | M5 | Medium | `normalize_code("005930_NX")` → `"5930NX"` | `market/codes.py:214-225` | `_` 포함 입력만 | 실서버 확인 후 |
@@ -115,7 +115,10 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 ```
 (`sell`·`cancel`·`sync`·`reconcile` 에도 `@_locked`.) `fills_verified=True` 를 켜기 전에 넣는다.
 
-### M2 [Medium] 손익 NaN 하나가 그날 킬을 끈다
+### M2 [Medium] 손익 NaN 하나가 그날 킬을 끈다 — 반영
+
+- 반영: #50. 아래 패치에 더해 `realized_krw` 를 직접 놓는 경로(`refresh`)도 NaN·inf 면 `invalid_pnl` 로 킬한다.
+  이미 킬이면 처음 사유를 그대로 둔다.
 
 - 위치: `risk/killswitch.py:115-141`, `167-191`
 - 문제: `record_trade(float("nan"), on)` → `realized_krw = nan`. 이후 `realized <= -limit + eps`·`realized <= peak*ratio` 가 항상
@@ -639,5 +642,5 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | D13 | `costs/model.py:156, 171` | `side` 를 검증하지 않아 `"SELL"` 이 아닌 값(`"S"`, `"SELL "`)이 전부 매수 — 세금 0 으로 낙관 |
 | D14 | `runtime/gitstate.py:80-83` | 상대경로 `trials_dir` 가 `KQC_RUNS_ROOT` 를 무시 — `kqc run` 일회용 worktree 에 원장이 쌓여 DSR 의 N 이 준다 |
 | D15 | `runtime/oos.py:106-108` | OOS 정의가 없는 label(오타)이면 `final=True` 가 사전등록 확인 없이 몇 번이든 통과한다 |
-| D16 | `risk/killswitch.py:103` | 과거 날짜 입력에도 일일 상태를 리셋해 같은 날의 킬이 풀릴 수 있다 |
+| D16 | `risk/killswitch.py:103` | 과거 날짜 입력에도 일일 상태를 리셋해 같은 날의 킬이 풀릴 수 있다 — **반영**(#50, 기본 동작으로 과거 날짜 무시) |
 | D17 | `market/codes.py:57-68` | float 입력 `5930.0` → `"059300"`(M5 부수 항목과 같은 뿌리) — 보유종목 차단에서 원래 종목이 빠진다 |
