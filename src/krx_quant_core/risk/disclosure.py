@@ -1,9 +1,16 @@
 """공시·감성 리스크 게이트 — 진입 차단기이지 신호 생성기가 아니다.
 
 daytrade-it ``domain/services/risk_gate.py`` 를 **글자 그대로** 옮겼다(키워드 표·
-매매거래정지 사유 판정·결정 순서·사유 문자열 전부). 바뀐 것은 하나 — 원본이
-daytrade-it ``Sentiment`` 엔티티를 import 하던 자리를 :class:`SentimentLike` 구조적
-타입으로 받는다. 아래 원문 docstring 은 근거 기록이라 영어 그대로 둔다.
+매매거래정지 사유 판정·결정 순서·사유 문자열 전부). 바뀐 것은 둘이다.
+
+- 원본이 daytrade-it ``Sentiment`` 엔티티를 import 하던 자리를 :class:`SentimentLike`
+  구조적 타입으로 받는다.
+- (이식 뒤, 이슈 #57) 일반 HARD 키워드 바로 뒤에 ``해제``·``취소`` 가 오면 그 일치는
+  HARD 로 세지 않는다(:data:`_RELEASE_SUFFIXES`). ``"관리종목지정해제"`` 가 ``"관리종목지정"``
+  을 담아 HARD 가 되고, 보유 중이면 FORCE_EXIT 를 내던 경로를 막는다. scalp-it
+  ``data/*.db`` 제목 110만 건(2016-09~2026-12)에서는 이 규칙으로 분류가 바뀌는 행이 없다.
+
+아래 원문 docstring 은 근거 기록이라 영어 그대로 둔다.
 
 ----
 
@@ -197,6 +204,15 @@ _HARD_SEVERITY_KEYWORDS: tuple[str, ...] = (
 )
 
 
+#: A general HARD keyword immediately followed by one of these (whitespace
+#: allowed) names the *end* of the event -- "관리종목지정해제" lifts the
+#: designation, "상장폐지취소" cancels the delisting -- so that occurrence is
+#: not counted as HARD. The halt family below does not use this rule: a halt
+#: lift is judged by its stated reason, because "주권매매거래정지해제 (상장폐지에
+#: 따른 정리매매 개시)" is the delisting itself (liquidation trading opens).
+_RELEASE_SUFFIXES: tuple[str, ...] = ("해제", "취소")
+
+
 #: Halt-family titles ("주권매매거래정지 (사유)", "...해제 (...)", "...기간변경 (...)").
 _HALT_KEYWORD = "매매거래정지"
 
@@ -244,6 +260,26 @@ def _is_hard_halt(disclosure_type: str) -> bool:
     return any(keyword in reason for keyword in _HARD_HALT_REASON_KEYWORDS)
 
 
+def _has_hard_keyword(disclosure_type: str) -> bool:
+    """Whether any general HARD keyword occurs without a release suffix after it.
+
+    Args:
+        disclosure_type: 매매거래정지 계열이 아닌 공시 제목.
+
+    Returns:
+        :data:`_HARD_SEVERITY_KEYWORDS` 중 하나가 바로 뒤에 :data:`_RELEASE_SUFFIXES`
+        없이 한 번이라도 나오면 True.
+    """
+    for keyword in _HARD_SEVERITY_KEYWORDS:
+        start = disclosure_type.find(keyword)
+        while start != -1:
+            rest = disclosure_type[start + len(keyword) :].lstrip()
+            if not rest.startswith(_RELEASE_SUFFIXES):
+                return True
+            start = disclosure_type.find(keyword, start + 1)
+    return False
+
+
 def classify_disclosure_severity(disclosure_type: str | None) -> DisclosureSeverity:
     """Classify a DART ``disclosure_type`` (report_nm) string by severity.
 
@@ -255,6 +291,9 @@ def classify_disclosure_severity(disclosure_type: str | None) -> DisclosureSever
     Returns:
         ``DisclosureSeverity.HARD`` if the text matches a researched
         hard-severity category, else ``DisclosureSeverity.UNCLASSIFIED``.
+        A general keyword directly followed by ``해제``/``취소`` (e.g.
+        ``"관리종목지정해제"``) does not count; trading-halt titles are judged
+        by their stated reason instead.
     """
     if not disclosure_type:
         return DisclosureSeverity.UNCLASSIFIED
@@ -264,9 +303,8 @@ def classify_disclosure_severity(disclosure_type: str | None) -> DisclosureSever
             if _is_hard_halt(disclosure_type)
             else DisclosureSeverity.UNCLASSIFIED
         )
-    for keyword in _HARD_SEVERITY_KEYWORDS:
-        if keyword in disclosure_type:
-            return DisclosureSeverity.HARD
+    if _has_hard_keyword(disclosure_type):
+        return DisclosureSeverity.HARD
     return DisclosureSeverity.UNCLASSIFIED
 
 
