@@ -311,7 +311,8 @@ def test_read_status_groups_by_repo_job_and_counts_fail_streak(tmp_path):
     _write_summary(out, "2026-09-24", "sc", [to, {**ok, "name": "sweep"}])
     (out / "junk").mkdir()  # 날짜가 아닌 디렉터리는 무시
     (out / "2026-09-25").mkdir()
-    (out / "2026-09-25" / "dt.json").write_text("{not json", encoding="utf-8")  # 깨진 파일은 경고 후 건너뜀
+    # 깨진 파일은 경고 후 건너뜀
+    (out / "2026-09-25" / "dt.json").write_text("{not json", encoding="utf-8")
 
     warnings: list[str] = []
     rows = ni.read_status(out, days=30, today=date(2026, 9, 30), warn=warnings.append)
