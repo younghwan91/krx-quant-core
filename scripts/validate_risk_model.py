@@ -193,7 +193,7 @@ def main() -> int:
     result["post_hoc"] = post
     print(json.dumps(result, indent=1, ensure_ascii=False, default=float))
     if args.out:
-        with open(args.out, "w") as fh:
+        with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=1, ensure_ascii=False, default=float)
     return 0
 
