@@ -85,6 +85,14 @@ class CostModelConfig:
     ``kospi_tax_rate``/``kosdaq_tax_rate`` 를 ``None`` 으로 두면 거래일 기준 일자별
     세율 스케줄을 쓴다. KONEX 는 KOSPI 쪽 필드를 쓴다(daytrade-it 동작 보존) — 단
     ``None`` 이면 스케줄상 KONEX 세율(=KOSDAQ, 미검증)을 쓴다.
+
+    Attributes:
+        kospi_tax_rate: KOSPI(·KONEX) 매도세율. ``None`` 이면 일자별 스케줄.
+        kosdaq_tax_rate: KOSDAQ 매도세율. ``None`` 이면 일자별 스케줄.
+        commission_rate: 위탁수수료율(매수·매도 양쪽).
+        min_commission: 건당 최소 수수료(원).
+        kospi_slippage_pct: KOSPI·KONEX 편도 슬리피지 비율.
+        kosdaq_slippage_pct: KOSDAQ 편도 슬리피지 비율.
     """
 
     kospi_tax_rate: Decimal | None = DEFAULT_KOSPI_TAX_RATE
@@ -102,6 +110,11 @@ class TradeCost:
     ``fill_price`` 는 이미 불리한 방향 슬리피지가 반영된 가격이고, 수수료·세금은
     그 **슬리피지 반영 후** 대금(``fill_price * quantity``)에 붙는다 — 실제 브로커도
     체결가 기준으로 떼기 때문이다.
+
+    Attributes:
+        fill_price: 슬리피지와 틱 내림을 반영한 체결가.
+        commission: 위탁수수료(원).
+        tax: 증권거래세+농특세(원). 매수면 0.
     """
 
     fill_price: Decimal
@@ -115,16 +128,29 @@ class TradeCost:
 
 
 class KoreanCostModel:
-    """한국 시장 거래비용 모델(세금 + 수수료 + 슬리피지)."""
+    """한국 시장 거래비용 모델(세금 + 수수료 + 슬리피지).
+
+    Args:
+        config: 비용 설정. ``None`` 이면 기본 :class:`CostModelConfig`.
+    """
 
     def __init__(self, config: CostModelConfig | None = None) -> None:
         self._config = config or CostModelConfig()
 
     @property
     def config(self) -> CostModelConfig:
+        """이 모델이 쓰는 비용 설정."""
         return self._config
 
     def _slippage_pct(self, market: Any) -> Decimal:
+        """시장별 편도 슬리피지 비율.
+
+        Args:
+            market: ``Market.parse`` 가 받는 시장 값.
+
+        Returns:
+            KOSDAQ 이면 KOSDAQ 값, 그 밖은 KOSPI 값.
+        """
         if Market.parse(market) is Market.KOSDAQ:
             return self._config.kosdaq_slippage_pct
         # KOSPI·KONEX(전용 데이터 없음)는 KOSPI 값. KONEX 는 실제로 더 얇은 시장이라
@@ -132,6 +158,15 @@ class KoreanCostModel:
         return self._config.kospi_slippage_pct
 
     def _tax_rate(self, market: Any, trade_date: date | None) -> Decimal:
+        """시장·거래일에 맞는 매도 총세율.
+
+        Args:
+            market: ``Market.parse`` 가 받는 시장 값.
+            trade_date: 체결일. ``None`` 이면 오늘(KST).
+
+        Returns:
+            설정 세율이 있으면 그 값, 없으면 일자별 스케줄 세율.
+        """
         m = Market.parse(market)
         configured = (
             self._config.kosdaq_tax_rate if m is Market.KOSDAQ else self._config.kospi_tax_rate
@@ -149,6 +184,14 @@ class KoreanCostModel:
         결과는 호가단위로 **내림**한다 — 50,123.4원 같은 가격은 KRX 에서 체결될 수
         없다. 틱 반올림 때문에 작은 매수 슬리피지는 아예 사라질 수 있다(>= 가 불변식).
 
+        Args:
+            price: 원래 가격.
+            side: ``"BUY"``/``"SELL"``(대소문자 무관).
+            market: ``Market.parse`` 가 받는 시장 값.
+
+        Returns:
+            슬리피지를 반영해 호가단위로 내림한 가격.
+
         Raises:
             ValueError: ``market`` 을 알 수 없을 때(daytrade 의 ``round_to_tick`` 과 동일).
         """
@@ -157,7 +200,14 @@ class KoreanCostModel:
         return round_to_tick(raw_price)
 
     def commission(self, notional: Decimal) -> Decimal:
-        """위탁수수료 — 매수·매도 양쪽."""
+        """위탁수수료 — 매수·매도 양쪽.
+
+        Args:
+            notional: 체결 대금(원).
+
+        Returns:
+            수수료(원). 최소 수수료보다 작지 않다.
+        """
         return max(notional * self._config.commission_rate, self._config.min_commission)
 
     def transaction_tax(
@@ -167,7 +217,17 @@ class KoreanCostModel:
         market: Any = Market.KOSPI,
         trade_date: date | None = None,
     ) -> Decimal:
-        """증권거래세(+농특세): 매도에만, 매수는 0."""
+        """증권거래세(+농특세): 매도에만, 매수는 0.
+
+        Args:
+            notional: 체결 대금(원).
+            side: ``"BUY"``/``"SELL"``(대소문자 무관).
+            market: ``Market.parse`` 가 받는 시장 값.
+            trade_date: 체결일(세율 결정일). ``None`` 이면 오늘(KST).
+
+        Returns:
+            세금(원). 매수면 0.
+        """
         if side.upper() != _SELL:
             return Decimal("0")
         return notional * self._tax_rate(market, trade_date)
@@ -180,7 +240,18 @@ class KoreanCostModel:
         market: Any = Market.KOSPI,
         trade_date: date | None = None,
     ) -> TradeCost:
-        """체결 1건의 전체 비용 내역: 슬리피지(체결가에 반영) + 수수료 + 세금."""
+        """체결 1건의 전체 비용 내역: 슬리피지(체결가에 반영) + 수수료 + 세금.
+
+        Args:
+            price: 주문 가격.
+            quantity: 체결 수량.
+            side: ``"BUY"``/``"SELL"``(대소문자 무관).
+            market: ``Market.parse`` 가 받는 시장 값.
+            trade_date: 체결일(세율 결정일). ``None`` 이면 오늘(KST).
+
+        Returns:
+            체결가·수수료·세금을 담은 :class:`TradeCost`.
+        """
         fill_price = self.apply_slippage(price, side, market)
         notional = fill_price * quantity
         return TradeCost(
@@ -201,5 +272,14 @@ def round_trip_cost(
 
     수익률에서 바로 빼는 근사다 — 매도 대금이 매수 대금과 같다고 본다. ``on`` 은
     **매도일**(세율 결정일)을 넘긴다.
+
+    Args:
+        on: 매도일(세율 결정일).
+        market: ``Market.parse`` 가 받는 시장 값.
+        commission_rate: 편도 수수료율.
+        slippage_one_way: 편도 슬리피지율.
+
+    Returns:
+        왕복 비용률(분수).
     """
     return 2 * commission_rate + sell_tax_rate(on, market) + 2 * slippage_one_way

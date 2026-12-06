@@ -45,7 +45,18 @@ __all__ = [
 
 @dataclass(frozen=True)
 class OrderGuardConfig:
-    """주문 안전 가드 파라미터. 보수적 기본값."""
+    """주문 안전 가드 파라미터. 보수적 기본값.
+
+    Attributes:
+        always_blocked: 무슨 설정을 줘도 블록리스트에 병합되는 코드(클래스 변수).
+        max_qty: 주문당 수량 상한. 하드캡으로 잘린다.
+        max_qty_hard_cap: 절대 하드캡 — 설정으로도 못 넘는다.
+        price_band_pct: 참조가 대비 지정가 허용 밴드. 0 = 끔.
+        max_orders_per_code: 종목당 일일 주문 횟수 상한. 0 = 끔.
+        max_orders_total: 일일 총 주문 횟수 상한. 0 = 끔.
+        whitelist: 허용 종목. 비면 화이트리스트 미적용.
+        blocklist: 항상 차단(양방향). ``always_blocked`` 가 병합된다.
+    """
 
     #: **무슨 설정을 줘도** 블록리스트에 병합되는 코드. 코어는 비어 있다 —
     #: 계좌 보유 종목은 레포별 서브클래스가 채운다(모듈 docstring).
@@ -60,6 +71,7 @@ class OrderGuardConfig:
     blocklist: frozenset[str] = field(default_factory=frozenset)  # 항상 차단(양방향)
 
     def __post_init__(self) -> None:
+        """하드캡·블록리스트·화이트리스트를 정규화한다(불변 필드를 직접 고쳐 쓴다)."""
         # 하드캡을 넘는 max_qty 는 하드캡으로 강제(불변).
         cap = max(1, int(self.max_qty_hard_cap))
         object.__setattr__(self, "max_qty_hard_cap", cap)
@@ -78,12 +90,25 @@ class OrderGuardConfig:
 
         장중에 대장 스캔·돌발재료로 붙은 종목은 장전 화이트리스트에 없다. 그대로
         두면 감지기는 신호를 내는데 주문은 전부 차단된다(scalp-it 2026-08-27 실측).
+
+        Args:
+            codes: 더할 종목코드들(정규화한다).
+
+        Returns:
+            화이트리스트를 넓힌 새 설정.
         """
         merged = set(self.whitelist) | {normalize_code(c) for c in codes}
         return replace(self, whitelist=frozenset(c for c in merged if c))
 
     def with_blocked(self, codes: Iterable[str]) -> OrderGuardConfig:
-        """코드를 블록리스트(양방향)에 병합한 새 설정."""
+        """코드를 블록리스트(양방향)에 병합한 새 설정.
+
+        Args:
+            codes: 병합할 종목코드들(정규화한다).
+
+        Returns:
+            블록리스트를 넓힌 새 설정.
+        """
         merged = set(self.blocklist) | {normalize_code(c) for c in codes if normalize_code(c)}
         return replace(self, blocklist=frozenset(merged))
 
@@ -91,6 +116,15 @@ class OrderGuardConfig:
 # --------------------------------------------------------------------- 순수 판정
 
 def _names_for(intent: OrderIntent, code_names: Mapping[str, str] | None) -> Mapping[str, str]:
+    """사유 문자열에 쓸 종목명 표를 고른다.
+
+    Args:
+        intent: 판정할 주문.
+        code_names: 호출부가 준 종목명 표. ``None`` 이면 intent 의 클래스 표.
+
+    Returns:
+        종목코드 → 종목명 표.
+    """
     return code_names if code_names is not None else intent.code_names
 
 
@@ -101,7 +135,18 @@ def _static_reason(
     dynamic_buy_block: frozenset[str] | set[str],
     names: Mapping[str, str],
 ) -> str | None:
-    """횟수 상한을 뺀 판정(0~4단계). 상태가 필요 없는 부분."""
+    """횟수 상한을 뺀 판정(0~4단계). 상태가 필요 없는 부분.
+
+    Args:
+        intent: 판정할 주문.
+        ref_price: 가격 밴드의 참조가. 없거나 0 이하면 밴드를 건너뛴다.
+        config: 가드 설정.
+        dynamic_buy_block: 매수 전용 차단 집합.
+        names: 종목코드 → 종목명 표.
+
+    Returns:
+        먼저 걸린 차단 사유. 통과면 None.
+    """
     g = config
     code = intent.code
     if not code or len(code) != 6:
@@ -141,7 +186,17 @@ def count_limit_reason(
     orders_total: int,
     orders_by_code: Mapping[str, int],
 ) -> str | None:
-    """일일 횟수 상한 위반이면 사유 문자열, 아니면 None. 총량을 먼저 본다."""
+    """일일 횟수 상한 위반이면 사유 문자열, 아니면 None. 총량을 먼저 본다.
+
+    Args:
+        config: 가드 설정.
+        code: 종목코드.
+        orders_total: 오늘 이미 낸 총 주문 수.
+        orders_by_code: 오늘 종목별로 이미 낸 주문 수.
+
+    Returns:
+        횟수 상한 차단 사유. 통과면 None.
+    """
     g = config
     if g.max_orders_total and orders_total >= g.max_orders_total:
         return f"일일 주문 횟수 상한({g.max_orders_total}) 초과"
@@ -164,6 +219,18 @@ def evaluate_order(
 
     완전한 순수 함수다 — 오늘 이미 낸 횟수는 호출부가 넘긴다(날짜 리셋 포함).
     ``code_names`` 를 안 주면 ``intent`` 클래스의 :attr:`OrderIntent.code_names` 를 쓴다.
+
+    Args:
+        intent: 판정할 주문.
+        ref_price: 가격 밴드의 참조가. 없으면 밴드를 건너뛴다.
+        config: 가드 설정.
+        dynamic_buy_block: 매수 전용 차단 집합.
+        orders_total: 오늘 이미 낸 총 주문 수.
+        orders_by_code: 오늘 종목별로 이미 낸 주문 수. ``None`` 이면 빈 표.
+        code_names: 종목코드 → 종목명 표.
+
+    Returns:
+        먼저 걸린 차단 사유. 통과면 None.
     """
     names = _names_for(intent, code_names)
     return _static_reason(intent, ref_price, config, dynamic_buy_block, names) or (
@@ -182,6 +249,15 @@ def holdings_block_reason(
 
     조회 자체와 fail-closed 처리는 호출부 몫이다. 여기선 조회가 **성공한 뒤** 병합된
     집합으로 판정만 한다. 매수가 아니면 None.
+
+    Args:
+        intent: 판정할 주문.
+        config: 가드 설정(블록리스트를 함께 본다).
+        held_or_dynamic: 조회한 보유분을 병합한 매수 차단 집합.
+        code_names: 종목코드 → 종목명 표.
+
+    Returns:
+        보유종목 차단 사유. 통과·매도면 None.
     """
     if intent.side != "buy":
         return None
@@ -199,6 +275,18 @@ class OrderGuard:
     scalp-it ``KiwoomOrderClient`` 에서 HTTP 를 뺀 판정 상태 전부다. 시계는 주입한다
     (기본 :func:`~krx_quant_core.market.session.now_kst`; scalp-it 은 자기 naive 시계를
     넘기면 된다). 날짜 확인은 원본처럼 **횟수 판정·기록 시점에만** 한다.
+
+    Attributes:
+        config: 현재 가드 설정(장중 화이트리스트 추가로 바뀔 수 있다).
+        dynamic_buy_block: 매수 전용 차단 집합(N-1).
+        count_day: 카운터가 가리키는 날짜.
+        count_total: 오늘 센 총 주문 수.
+        count_by_code: 오늘 종목별로 센 주문 수.
+
+    Args:
+        config: 가드 설정. ``None`` 이면 기본 설정.
+        clock: 현재 시각 함수. ``None`` 이면 ``now_kst``.
+        code_names: 사유 문자열용 종목명 표. ``None`` 이면 intent 클래스 표.
     """
 
     def __init__(
@@ -220,6 +308,7 @@ class OrderGuard:
     # ----- 카운터 ------------------------------------------------------------
 
     def observe_day(self) -> None:
+        """날짜가 바뀌었으면 일일 카운터를 비운다."""
         d = self._clock().date()
         if self.count_day != d:
             self.count_day = d
@@ -227,12 +316,23 @@ class OrderGuard:
             self.count_by_code = {}
 
     def count_reason(self, code: str) -> str | None:
-        """횟수 상한 위반이면 사유 문자열, 아니면 None."""
+        """횟수 상한 위반이면 사유 문자열, 아니면 None.
+
+        Args:
+            code: 종목코드.
+
+        Returns:
+            횟수 상한 차단 사유. 통과면 None.
+        """
         self.observe_day()
         return count_limit_reason(self.config, code, self.count_total, self.count_by_code)
 
     def record_order(self, code: str) -> None:
-        """가드 통과한 주문 1건을 센다(dry-run 도 리허설로 센다 — 원본 규약)."""
+        """가드 통과한 주문 1건을 센다(dry-run 도 리허설로 센다 — 원본 규약).
+
+        Args:
+            code: 종목코드.
+        """
         self.observe_day()
         self.count_total += 1
         self.count_by_code[code] = self.count_by_code.get(code, 0) + 1
@@ -240,13 +340,24 @@ class OrderGuard:
     # ----- 집합 갱신 ---------------------------------------------------------
 
     def allow_codes(self, codes: Iterable[str]) -> None:
-        """장중에 붙은 종목을 화이트리스트에 더한다. 비었으면 무동작."""
+        """장중에 붙은 종목을 화이트리스트에 더한다. 비었으면 무동작.
+
+        Args:
+            codes: 더할 종목코드들.
+        """
         codes = list(codes)
         if codes:
             self.config = self.config.with_allowed(set(codes))
 
     def block_buys(self, codes: Iterable[str]) -> set[str]:
-        """계좌 보유분을 **매수 전용** 차단 집합에 병합. 병합한(정규화된) 코드를 돌려준다."""
+        """계좌 보유분을 **매수 전용** 차단 집합에 병합. 병합한(정규화된) 코드를 돌려준다.
+
+        Args:
+            codes: 계좌 보유 종목코드들.
+
+        Returns:
+            정규화해 병합한 코드 집합.
+        """
         held = {normalize_code(c) for c in codes if normalize_code(c)}
         self.dynamic_buy_block = self.dynamic_buy_block | held
         return held
@@ -254,14 +365,30 @@ class OrderGuard:
     # ----- 판정 --------------------------------------------------------------
 
     def reason(self, intent: OrderIntent, ref_price: float | None) -> str | None:
-        """주문을 막을 사유. None 이면 통과. (scalp-it ``guard_reason`` 과 동일)"""
+        """주문을 막을 사유. None 이면 통과. (scalp-it ``guard_reason`` 과 동일)
+
+        Args:
+            intent: 판정할 주문.
+            ref_price: 가격 밴드의 참조가.
+
+        Returns:
+            먼저 걸린 차단 사유. 통과면 None.
+        """
         names = _names_for(intent, self._code_names)
         return _static_reason(
             intent, ref_price, self.config, self.dynamic_buy_block, names
         ) or self.count_reason(intent.code)
 
     def holdings_reason(self, intent: OrderIntent, held: Iterable[str]) -> str | None:
-        """실시간 잔고조회 성공 후: 보유분을 매수차단에 병합하고 사유를 판정한다."""
+        """실시간 잔고조회 성공 후: 보유분을 매수차단에 병합하고 사유를 판정한다.
+
+        Args:
+            intent: 판정할 주문.
+            held: 조회로 확인한 보유 종목코드들.
+
+        Returns:
+            보유종목 차단 사유. 통과·매도면 None.
+        """
         if intent.side != "buy":
             return None
         held = set(held)

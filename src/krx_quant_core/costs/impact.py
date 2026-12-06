@@ -43,6 +43,17 @@ _BP = 1e4
 
 
 def _adv(adv_value: Any) -> np.ndarray:
+    """ADV(원)를 float 배열로 바꾸고 단위 가드를 건다.
+
+    Args:
+        adv_value: 평균 일 거래대금(원). 스칼라 또는 배열.
+
+    Returns:
+        float64 배열. 결측(NaN)은 그대로 남는다.
+
+    Raises:
+        ValueError: :data:`MIN_ADV_VALUE` 원 미만 값이 있을 때(백만원 단위 실수).
+    """
     adv = np.asarray(adv_value, dtype=np.float64)
     # NaN 비교는 False 라 결측은 통과하고 결과에서 NaN 으로 남는다.
     bad = adv < MIN_ADV_VALUE
@@ -56,6 +67,17 @@ def _adv(adv_value: Any) -> np.ndarray:
 
 
 def _vol(daily_vol: Any) -> np.ndarray:
+    """일간 변동성을 float 배열로 바꾸고 범위 가드를 건다.
+
+    Args:
+        daily_vol: 일간 수익률 표준편차(분수). 스칼라 또는 배열.
+
+    Returns:
+        float64 배열.
+
+    Raises:
+        ValueError: 음수이거나 1 을 넘는 값(퍼센트 입력 실수)이 있을 때.
+    """
     vol = np.asarray(daily_vol, dtype=np.float64)
     if np.any(vol < 0):
         raise ValueError("daily_vol 은 0 이상이어야 한다")
@@ -70,6 +92,13 @@ def participation(notional: Any, adv_value: Any) -> np.ndarray:
     """참여율 ``|notional| / ADV`` (분수, ``0.05`` = ADV 의 5%).
 
     최적화의 참여율 제약(:func:`krx_quant_core.portfolio.optimize`)과 사후 보고에 같은 식을 쓴다.
+
+    Args:
+        notional: 주문 대금(원, 부호 무시). 스칼라·배열 모두 브로드캐스트.
+        adv_value: 평균 일 거래대금(원).
+
+    Returns:
+        참여율 배열(분수).
 
     Raises:
         ValueError: ``adv_value`` 에 1e6 원 미만 값이 있을 때(백만원 단위 실수).
@@ -95,6 +124,9 @@ def sqrt_impact_bp(
         adv_value: 평균 일 거래대금(원).
         daily_vol: 일간 수익률 표준편차(분수).
         y: 충격 계수 ``Y``. 기본 1.0 은 **보정 전 자리표시값**(모듈 설명).
+
+    Returns:
+        충격 비용 배열(bp, 거래대금 대비).
 
     Raises:
         ValueError: ADV 가 1e6 원 미만·``daily_vol`` 이 음수이거나 1 초과·``y`` 가 음수일 때.
@@ -136,6 +168,9 @@ def trade_cost_bp(
         trade_date: 체결일(세율 결정일).
         half_spread_bp: 반스프레드(bp, 0 이상).
         y: 충격 계수(:func:`sqrt_impact_bp`).
+
+    Returns:
+        편도 거래비용 배열(bp, 거래대금 대비).
 
     Raises:
         ValueError: ``side`` 가 BUY/SELL 이 아니거나 ``half_spread_bp`` 가 음수일 때, 그리고

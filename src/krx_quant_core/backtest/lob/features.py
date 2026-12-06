@@ -75,7 +75,12 @@ _DEPTH_WIN = 60
 
 
 def new_state() -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """빈 상태(장 시작 전). ``(state, hist)``."""
+    """빈 상태(장 시작 전). ``(state, hist)``.
+
+    Returns:
+        ``(state, hist)`` — 길이 16 스칼라 상태(전방채움·직전 초 칸은 nan, 나머지 0)와
+        ``(7, RING)`` nan 링버퍼.
+    """
     state = np.zeros(_N_STATE, dtype=np.float64)
     state[_S_FF : _S_FF + 7] = np.nan
     state[_S_PB : _S_PAQ + 1] = np.nan
@@ -85,7 +90,17 @@ def new_state() -> tuple[NDArray[np.float64], NDArray[np.float64]]:
 
 @njit
 def _lag(hist: NDArray[np.float64], row: int, t: int, k: int) -> float:
-    """``t-k`` 초의 값. 아직 없으면 nan."""
+    """``t-k`` 초의 값. 아직 없으면 nan.
+
+    Args:
+        hist: ``(행, RING)`` 링버퍼.
+        row: 읽을 행 인덱스(``_H_*``).
+        t: 지금 초(격자 인덱스).
+        k: 몇 초 전을 읽을지.
+
+    Returns:
+        ``t-k`` 초의 저장값. ``t-k < 0`` 이면 nan.
+    """
     j = t - k
     if j < 0:
         return np.nan
@@ -94,7 +109,18 @@ def _lag(hist: NDArray[np.float64], row: int, t: int, k: int) -> float:
 
 @njit
 def _roll_sum(hist: NDArray[np.float64], row: int, total: float, t: int, w: int) -> float:
-    """원본 ``roll_sum``: ``c[t+1] - c[t+1-w]``, ``t < w-1`` 이면 nan."""
+    """원본 ``roll_sum``: ``c[t+1] - c[t+1-w]``, ``t < w-1`` 이면 nan.
+
+    Args:
+        hist: 누적합을 담은 ``(행, RING)`` 링버퍼.
+        row: 누적합 행 인덱스(``_H_*``).
+        total: 이번 초까지의 누적합(``c[t+1]``).
+        t: 지금 초(격자 인덱스).
+        w: 창 길이(초).
+
+    Returns:
+        최근 ``w`` 초 합. 창이 아직 다 차지 않았으면 nan.
+    """
     if t < w - 1:
         return np.nan
     j = t - w
@@ -112,7 +138,17 @@ def step(
     ticks: NDArray[np.float64],
     top: float,
 ) -> None:
-    """한 초 전진. ``x``(:data:`INPUT_COLUMNS`) → ``out``(:data:`STEP_COLUMNS`), 상태 갱신."""
+    """한 초 전진. ``x``(:data:`INPUT_COLUMNS`) → ``out``(:data:`STEP_COLUMNS`), 상태 갱신.
+
+    Args:
+        x: 그 초 원시 입력(:data:`INPUT_COLUMNS` 순서, 길이 10).
+        state: :func:`new_state` 의 스칼라 상태. 제자리에서 갱신한다.
+        hist: :func:`new_state` 의 링버퍼. 제자리에서 갱신한다.
+        out: 결과를 쓸 길이 ``len(STEP_COLUMNS)`` 버퍼.
+        bounds: 호가단위 표 경계(:class:`~.ticks.TickTable` 의 ``bounds``).
+        ticks: 경계별 호가단위(:class:`~.ticks.TickTable` 의 ``ticks``).
+        top: 마지막 경계 이상의 호가단위.
+    """
     t = int(state[_S_T])
     # 전방채움(원시값 기준 — 0 이하 가격도 채운 뒤에 nan 으로 바꾼다, 원본 순서)
     for k in range(7):
@@ -220,6 +256,19 @@ def _run(
     ticks: NDArray[np.float64],
     top: float,
 ) -> NDArray[np.float64]:
+    """격자 전체에 :func:`step` 을 차례로 돌린다(배치 커널).
+
+    Args:
+        X: ``(n초, len(INPUT_COLUMNS))`` float64 연속 배열.
+        state: :func:`new_state` 의 스칼라 상태. 제자리에서 갱신한다.
+        hist: :func:`new_state` 의 링버퍼. 제자리에서 갱신한다.
+        bounds: 호가단위 표 경계.
+        ticks: 경계별 호가단위.
+        top: 마지막 경계 이상의 호가단위.
+
+    Returns:
+        ``(n초, len(STEP_COLUMNS))`` float64 특징 행렬.
+    """
     n = X.shape[0]
     out = np.empty((n, _N_OUT), dtype=np.float64)
     for i in range(n):
@@ -230,7 +279,18 @@ def _run(
 def compute_features(
     inputs: NDArray[np.float64], *, tick_table: TickTable | None = None
 ) -> NDArray[np.float64]:
-    """격자 전체 배치. ``inputs`` ``(n초, len(INPUT_COLUMNS))`` → ``(n초, len(STEP_COLUMNS))``."""
+    """격자 전체 배치. ``inputs`` ``(n초, len(INPUT_COLUMNS))`` → ``(n초, len(STEP_COLUMNS))``.
+
+    Args:
+        inputs: ``(n초, len(INPUT_COLUMNS))`` 초별 원시 입력.
+        tick_table: 호가단위 표. ``None`` 이면 주식 표(:func:`~.ticks.stock_tick_table`).
+
+    Returns:
+        ``(n초, len(STEP_COLUMNS))`` float64 특징 행렬.
+
+    Raises:
+        ValueError: ``inputs`` 가 2차원이 아니거나 열 수가 ``len(INPUT_COLUMNS)`` 가 아닐 때.
+    """
     X = np.ascontiguousarray(inputs, dtype=np.float64)
     if X.ndim != 2 or X.shape[1] != len(INPUT_COLUMNS):
         raise ValueError(f"inputs must be (n, {len(INPUT_COLUMNS)})")
@@ -244,9 +304,20 @@ class SecondFeatureStream:
 
     장중에 체결·호가가 없는 초도 **빠짐없이** 넣어야 한다(모든 입력 nan, 체결 0). 창 길이가
     "초 개수"라 한 초라도 건너뛰면 배치와 숫자가 달라진다.
+
+    Attributes:
+        seconds: 지금까지 넣은 초 수(읽기 전용 속성).
+
+    Args:
+        tick_table: 호가단위 표. ``None`` 이면 주식 표(:func:`~.ticks.stock_tick_table`).
     """
 
     def __init__(self, *, tick_table: TickTable | None = None) -> None:
+        """빈 상태(장 시작 전)의 스트림을 만든다.
+
+        Args:
+            tick_table: 호가단위 표. ``None`` 이면 주식 표.
+        """
         tt = tick_table or stock_tick_table()
         self._bounds, self._ticks, self._top = tt.bounds, tt.ticks, tt.top
         self._state, self._hist = new_state()
@@ -255,7 +326,11 @@ class SecondFeatureStream:
 
     @property
     def seconds(self) -> int:
-        """지금까지 넣은 초 수(= 다음 초의 격자 인덱스)."""
+        """지금까지 넣은 초 수(= 다음 초의 격자 인덱스).
+
+        Returns:
+            넣은 초 수.
+        """
         return int(self._state[_S_T])
 
     def update(
@@ -272,13 +347,36 @@ class SecondFeatureStream:
         bid_depth3: float = math.nan,
         ask_depth3: float = math.nan,
     ) -> dict[str, float]:
-        """한 초를 넣고 그 초의 특징을 돌려준다(값은 :data:`STEP_COLUMNS`)."""
+        """한 초를 넣고 그 초의 특징을 돌려준다(값은 :data:`STEP_COLUMNS`).
+
+        Args:
+            buy: 그 초 매수 체결대금 합.
+            sell: 그 초 매도 체결대금 합.
+            cnt: 그 초 체결 건수.
+            bid: 매수1호가. 갱신이 없으면 nan.
+            ask: 매도1호가. 갱신이 없으면 nan.
+            strength: 그 초 마지막 틱의 체결강도.
+            bidqty1: 매수1호가 잔량.
+            askqty1: 매도1호가 잔량.
+            bid_depth3: (매수 1~3호가 잔량 합) × 매수1호가.
+            ask_depth3: (매도 1~3호가 잔량 합) × 매도1호가.
+
+        Returns:
+            ``{열: 값}`` — 키는 :data:`STEP_COLUMNS`.
+        """
         x = self._x
         x[:] = (buy, sell, cnt, bid, ask, strength, bidqty1, askqty1, bid_depth3, ask_depth3)
         return dict(zip(STEP_COLUMNS, self.update_array(x).tolist(), strict=True))
 
     def update_array(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
-        """:meth:`update` 의 배열판. 반환 배열은 내부 버퍼라 다음 호출 때 덮인다."""
+        """:meth:`update` 의 배열판. 반환 배열은 내부 버퍼라 다음 호출 때 덮인다.
+
+        Args:
+            x: 그 초 원시 입력(:data:`INPUT_COLUMNS` 순서, 길이 10).
+
+        Returns:
+            길이 ``len(STEP_COLUMNS)`` 특징 배열(내부 버퍼 — 보관하려면 복사).
+        """
         step(
             np.ascontiguousarray(x, dtype=np.float64),
             self._state,
@@ -302,6 +400,15 @@ def forward_labels(
     그 사이 매수1호가 최고치 기준 순수익(``mfe{h}``). **미래를 본다** — 연구 전용.
 
     ``cost`` 는 왕복 비용률(:func:`krx_quant_core.costs.round_trip_cost`).
+
+    Args:
+        bid: 초별 매수1호가.
+        ask: 초별 매도1호가(``bid`` 와 같은 길이).
+        horizons: 보유 초 ``h`` 목록.
+        cost: 왕복 비용률.
+
+    Returns:
+        ``{"net{h}": 배열, "mfe{h}": 배열}`` — 각 배열은 ``bid`` 와 길이가 같고 끝은 nan.
     """
     bb = np.ascontiguousarray(bid, dtype=np.float64)
     ba = np.ascontiguousarray(ask, dtype=np.float64)

@@ -34,6 +34,14 @@ _MIN_IC_NAMES = 20
 
 @njit
 def _ffill_axis1_nb(C: np.ndarray) -> np.ndarray:
+    """행마다 열 방향으로 마지막 관측값을 앞으로 채운다(NaN 건너뜀).
+
+    Args:
+        C: ``code × date`` 패널.
+
+    Returns:
+        같은 모양의 float64 패널. 첫 관측 전은 NaN.
+    """
     nC, nD = C.shape
     out = np.empty((nC, nD), dtype=np.float64)
     for i in range(nC):
@@ -52,6 +60,17 @@ _ADV_ROW_CHUNK = 128
 
 
 def _trailing_adv(V: np.ndarray, nD: int, adv_window: int, like: np.ndarray) -> np.ndarray:
+    """``t`` 직전 ``adv_window`` 일 평균 거래대금 패널(당일 제외).
+
+    Args:
+        V: ``code × date`` 거래대금 패널.
+        nD: 날짜 수.
+        adv_window: 평균 창(거래일 수).
+        like: 결과 모양·dtype 을 따를 패널.
+
+    Returns:
+        ``like`` 와 같은 모양의 ADV 패널. 앞 ``adv_window`` 열은 NaN.
+    """
     adv = np.full_like(like, np.nan)
     if adv_window > 0 and nD > adv_window:
         # 행(종목)마다 독립인 축소라 행 단위로 나눠도 합산 순서가 같다 — 결과는 비트 동일.
@@ -92,9 +111,17 @@ def rank_tilt_backtest(
         trade_value: ``code × date`` 거래대금 패널(``adv_floor`` 와 같은 단위).
         signal: ``code × date`` 신호 패널.
         dates: 패널 열에 맞춘 날짜 라벨.
+        horizon: 리밸런스 간격이자 보유 기간(거래일).
+        adv_floor: ADV 하한. 0 이하면 끈다.
+        adv_window: ADV 평균 창(거래일).
+        cost_one_way: 편도 비용률(회전율에 곱한다).
+        min_names: 리밸런스에 필요한 최소 적격 종목 수.
+        start_index: 첫 리밸런스 열 인덱스.
+        fresh_days: 0 보다 크면 공시 경과일이 이 이하인 신호만 쓴다.
         long_only: 참이면 상위 틸트(또는 ``top_n`` 동일가중) 롱북의 **적격 유니버스 대비
             초과수익**. 공매도가 막힌 경우의 구현 가능한 형태.
         borrow_cost_annual: 달러중립일 때 숏 총액에 물리는 연 대차비용.
+        top_n: ``long_only`` 일 때 0 보다 크면 상위 N 동일가중.
         age: ``code × date`` 공시 경과일 패널; ``fresh_days>0`` 일 때만 본다.
             ``None`` → 전부 NaN(신선도 게이트 없음).
 
@@ -112,6 +139,15 @@ def rank_tilt_backtest(
     adv = _trailing_adv(V, nD, adv_window, C)
 
     def fwd(t: int, h: int) -> np.ndarray:
+        """``t`` 종가 → ``t+h`` 종가 수익률. 범위를 넘으면 NaN.
+
+        Args:
+            t: 진입 열 인덱스.
+            h: 보유 거래일 수.
+
+        Returns:
+            종목별 수익률 배열.
+        """
         return C[:, t + h] / C[:, t] - 1.0 if t + h < nD else np.full(C.shape[0], np.nan)
 
     rows: list[dict] = []
@@ -182,6 +218,17 @@ def staggered_tranche_backtest(
     ``1/n_tranches`` 로 고정 보고한다(이 함수는 비용을 떼지 않는다 — ``net == gross``).
 
     Args:
+        close: ``code × date`` 가격 패널(상류에서 abs).
+        trade_value: ``code × date`` 거래대금 패널(``adv_floor`` 와 같은 단위).
+        signal: ``code × date`` 신호 패널.
+        dates: 패널 열에 맞춘 날짜 라벨.
+        horizon: 트랜치 보유 기간(거래일).
+        step: 새 트랜치 간격(거래일).
+        top_n: 트랜치마다 고르는 상위 종목 수.
+        adv_floor: ADV 하한.
+        adv_window: ADV 평균 창(거래일).
+        start_index: 첫 구간 열 인덱스.
+        min_names: 필요한 최소 적격 종목 수.
         cap_array: ``code × date`` 시가총액 패널 또는 ``None``.
         cap_rank: ``(lo, hi)`` 시총 순위 구간으로 유니버스 제한(``cap_array`` 와 함께).
         delisting_exit: 보유 중 상장폐지된 종목의 손실을 반영할지.
@@ -214,6 +261,14 @@ def staggered_tranche_backtest(
     _book_cache: dict[int, np.ndarray | None] = {}
 
     def eligible(t: int) -> np.ndarray:
+        """``t`` 시점 적격 유니버스 마스크(메모이즈).
+
+        Args:
+            t: 열 인덱스.
+
+        Returns:
+            종목별 bool 마스크.
+        """
         cached = _elig_cache.get(t)
         if cached is not None:
             return cached
@@ -229,6 +284,14 @@ def staggered_tranche_backtest(
         return ok
 
     def book(t: int) -> np.ndarray | None:
+        """``t`` 시점 신호 상위 ``top_n`` 종목 인덱스(메모이즈).
+
+        Args:
+            t: 열 인덱스.
+
+        Returns:
+            종목 인덱스 배열. ``t`` 가 음수이거나 적격 종목이 ``min_names`` 미만이면 None.
+        """
         # t − k·step 이 음수면 numpy 음수 인덱스가 패널 **끝**(미래) 신호를 읽는다 — 트랜치 없음.
         # start_index ≥ (n_tranches−1)·step 인 입력(기본값 포함)의 출력은 그대로다.
         if t < 0:
@@ -293,6 +356,20 @@ def rank_ic(
 
     ``return_series=True`` 면 일별 IC 열(``"ic"``, ndarray)과 그 날짜(``"ic_dates"``)를 덧붙인다
     — :mod:`krx_quant_core.stats.ic` 가 쓰는 선택 키다. 기본(``False``)의 반환 키·값은 그대로다.
+
+    Args:
+        close: ``code × date`` 가격 패널.
+        trade_value: ``code × date`` 거래대금 패널.
+        signal: ``code × date`` 신호 패널.
+        dates: 패널 열에 맞춘 날짜 라벨.
+        horizon: 선행수익 기간(거래일)이자 HAC lag.
+        adv_floor: ADV 하한. 0 이하면 끈다.
+        adv_window: ADV 평균 창(거래일).
+        start_index: 첫 계산 열 인덱스.
+        fresh_days: 0 보다 크면 공시 경과일이 이 이하인 신호만 쓴다.
+        n_regimes: 국면 분할 수.
+        age: ``code × date`` 공시 경과일 패널. None 이면 전부 NaN.
+        return_series: 참이면 일별 IC 열과 날짜를 덧붙인다.
 
     Returns:
         ``{"ic_mean", "ic_nw_t", "n_days", "frac_positive", "regimes"}``

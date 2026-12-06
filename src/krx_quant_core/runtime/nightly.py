@@ -36,6 +36,7 @@ import signal
 import subprocess
 import time
 import tomllib
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
@@ -64,6 +65,21 @@ EXTRA_PATH_DIRS: tuple[str, ...] = ("~/.local/bin", "~/.cargo/bin", "/usr/local/
 
 @dataclass(frozen=True)
 class Job:
+    """``research/nightly.toml`` 의 job 하나.
+
+    Attributes:
+        name: job 이름(로그·요약 파일 이름에 쓴다).
+        cmd: 실행할 명령과 인자.
+        timeout_min: 제한 시간(분).
+        weekdays_only: 주말이면 건너뛸지.
+
+    Args:
+        name: job 이름.
+        cmd: 실행할 명령과 인자.
+        timeout_min: 제한 시간(분).
+        weekdays_only: 주말이면 건너뛸지.
+    """
+
     name: str
     cmd: list[str]
     timeout_min: float = 60
@@ -72,6 +88,23 @@ class Job:
 
 @dataclass(frozen=True)
 class JobResult:
+    """job 하나의 실행 결과(요약 JSON 한 행).
+
+    Attributes:
+        name: job 이름.
+        rc: 반환 코드(건너뛰었으면 ``None``, 실행 파일을 못 찾으면 127).
+        secs: 걸린 시간(초).
+        timed_out: 제한 시간을 넘겨 죽였는지.
+        skipped: 건너뛴 이유(``"weekend"``·``"dry-run"``) 또는 ``None``.
+
+    Args:
+        name: job 이름.
+        rc: 반환 코드.
+        secs: 걸린 시간(초).
+        timed_out: 제한 시간을 넘겨 죽였는지.
+        skipped: 건너뛴 이유.
+    """
+
     name: str
     rc: int | None
     secs: float
@@ -83,6 +116,15 @@ def load_jobs(repo_root: Path | str) -> list[Job]:
     """``<repo_root>/research/nightly.toml`` 을 읽는다. 파일이 없으면 빈 리스트.
 
     ``name``·``cmd`` 가 빠진 job 은 몇 번째(0부터)인지 담아 ``ValueError``.
+
+    Args:
+        repo_root: 소비 레포 루트.
+
+    Returns:
+        선언 순서의 :class:`Job` 목록.
+
+    Raises:
+        ValueError: job 에 ``name`` 또는 ``cmd`` 가 없을 때.
     """
     path = Path(repo_root) / "research" / "nightly.toml"
     if not path.is_file():
@@ -111,6 +153,12 @@ def augmented_path(base: str | None = None) -> str:
 
     앞이 아니라 **뒤** 에 붙인다 — 사용자가 PATH 에 둔 것이 먼저다. cron 처럼 PATH 가
     빈약할 때만 보탠 디렉터리가 효력을 낸다.
+
+    Args:
+        base: 시작 PATH(``None`` 이면 현재 환경의 PATH).
+
+    Returns:
+        ``os.pathsep`` 로 이은 PATH 문자열.
     """
     cur = os.environ.get("PATH", "") if base is None else base
     seen: list[str] = []
@@ -121,11 +169,29 @@ def augmented_path(base: str | None = None) -> str:
 
 
 def resolve_executable(name: str, path: str | None = None) -> str | None:
-    """``name`` 을 :func:`augmented_path` 에서 찾는다. 절대·상대 경로면 그대로 존재 여부만 본다."""
+    """``name`` 을 :func:`augmented_path` 에서 찾는다. 절대·상대 경로면 그대로 존재 여부만 본다.
+
+    Args:
+        name: 실행 파일 이름 또는 경로.
+        path: 찾을 PATH(``None`` 이면 :func:`augmented_path`).
+
+    Returns:
+        실행 파일 경로, 못 찾으면 ``None``.
+    """
     return shutil.which(name, path=augmented_path() if path is None else path)
 
 
 def _run_one(job: Job, *, repo_root: Path, log_path: Path) -> JobResult:
+    """job 하나를 별도 프로세스 그룹으로 돌린다(타임아웃이면 그룹째 죽인다).
+
+    Args:
+        job: 돌릴 job.
+        repo_root: 작업 디렉터리(소비 레포 루트).
+        log_path: 표준 출력·오류를 받을 로그 파일.
+
+    Returns:
+        job 실행 결과(실행 파일을 못 찾거나 못 띄우면 rc=127).
+    """
     start = time.monotonic()
     path = augmented_path()
     env = {**os.environ, "PATH": path}
@@ -173,7 +239,22 @@ def run_nightly(
     out_root: Path | str | None = None,
     today: date | None = None,
 ) -> list[JobResult]:
-    """레포의 nightly job 을 순서대로, 서로 격리해서 돌린다. simnode 전용."""
+    """레포의 nightly job 을 순서대로, 서로 격리해서 돌린다. simnode 전용.
+
+    Args:
+        repo_root: 소비 레포 루트.
+        only: 이 이름의 job 만 돌린다(``None`` 이면 전부).
+        dry_run: 실행하지 않고 ``skipped="dry-run"`` 으로 적는다.
+        out_root: 로그·요약 루트(``None`` 이면 ``~/.kqc/nightly``).
+        today: 기준 날짜(``None`` 이면 KST 오늘).
+
+    Returns:
+        job 순서의 :class:`JobResult` 목록.
+
+    Raises:
+        RunRefused: simnode 가 아닐 때.
+        ValueError: ``repo_root`` 가 디렉터리가 아니거나 ``only`` job 이 없을 때.
+    """
     try:
         require_backtest_host()
     except RuntimeError as exc:
@@ -220,7 +301,18 @@ def run_nightly(
 
 @dataclass
 class JobStatus:
-    """한 레포의 한 job 이 최근 날짜들에 어떻게 끝났는가(:func:`read_status`)."""
+    """한 레포의 한 job 이 최근 날짜들에 어떻게 끝났는가(:func:`read_status`).
+
+    Attributes:
+        repo: 레포 이름.
+        name: job 이름.
+        by_date: 날짜(ISO) → 상태 문자열. 날짜 오름차순.
+
+    Args:
+        repo: 레포 이름.
+        name: job 이름.
+        by_date: 날짜(ISO) → 상태 문자열.
+    """
 
     repo: str
     name: str
@@ -229,11 +321,20 @@ class JobStatus:
 
     @property
     def latest(self) -> str | None:
+        """가장 최근 날짜의 상태(skipped 포함).
+
+        Returns:
+            상태 문자열, 기록이 없으면 ``None``.
+        """
         return next(reversed(self.by_date.values()), None) if self.by_date else None
 
     @property
     def latest_failed(self) -> bool:
-        """가장 최근 **실행된**(skipped 아닌) 날이 실패였나. 실행 기록이 없으면 False."""
+        """가장 최근 **실행된**(skipped 아닌) 날이 실패였나. 실행 기록이 없으면 False.
+
+        Returns:
+            실패였으면 ``True``.
+        """
         for status in reversed(self.by_date.values()):
             if status.startswith("skipped"):
                 continue
@@ -242,7 +343,11 @@ class JobStatus:
 
     @property
     def fail_streak(self) -> int:
-        """가장 최근부터 거꾸로 센 연속 실패 일수(skipped 는 건너뛴다)."""
+        """가장 최근부터 거꾸로 센 연속 실패 일수(skipped 는 건너뛴다).
+
+        Returns:
+            연속 실패 일수.
+        """
         n = 0
         for status in reversed(self.by_date.values()):
             if status.startswith("skipped"):
@@ -254,6 +359,14 @@ class JobStatus:
 
 
 def _status_of(row: dict) -> str:
+    """요약 JSON 한 행을 상태 문자열로 바꾼다.
+
+    Args:
+        row: :class:`JobResult` 를 dict 로 쓴 행.
+
+    Returns:
+        ``ok``·``rc=N``·``timeout``·``skipped:<why>`` 중 하나.
+    """
     if row.get("skipped"):
         return f"skipped:{row['skipped']}"
     if row.get("timed_out"):
@@ -266,13 +379,22 @@ def read_status(
     *,
     days: int = 7,
     today: date | None = None,
-    warn=None,
+    warn: Callable[[str], object] | None = None,
 ) -> list[JobStatus]:
     """``<out>/<date>/<repo>.json`` 을 최근 ``days`` 개 날짜 디렉터리에서 읽어 레포×job 으로 묶는다.
 
     날짜 디렉터리는 이름이 ISO 날짜인 것만 보고, ``today`` 이후는 무시한다. 깨진 JSON 은
     ``warn(msg)`` 로 알리고 건너뛴다(한 파일 때문에 전체가 안 보이면 안 된다). 호스트 가드는
     없다 — 읽기만 하므로 trader 에서도 본다.
+
+    Args:
+        out_root: 로그·요약 루트(``None`` 이면 ``~/.kqc/nightly``).
+        days: 볼 최근 날짜 디렉터리 수(0 이하면 전부).
+        today: 이 날짜 이후 디렉터리는 무시한다(``None`` 이면 KST 오늘).
+        warn: 읽지 못한 파일을 알릴 콜백.
+
+    Returns:
+        ``(레포, job)`` 순으로 정렬한 :class:`JobStatus` 목록.
     """
     out = Path(out_root) if out_root is not None else Path.home() / ".kqc" / "nightly"
     if not out.is_dir():
@@ -304,6 +426,14 @@ def read_status(
 
 
 def _is_iso_date(name: str) -> bool:
+    """이름이 ISO 날짜(``YYYY-MM-DD``)인지 본다.
+
+    Args:
+        name: 디렉터리 이름.
+
+    Returns:
+        ``date.fromisoformat`` 이 받으면 ``True``.
+    """
     try:
         date.fromisoformat(name)
     except ValueError:

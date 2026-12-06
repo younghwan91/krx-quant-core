@@ -34,25 +34,47 @@ __all__ = ["TAX_SCHEDULE", "TaxRate", "sell_tax_rate", "tax_rate"]
 
 @dataclass(frozen=True)
 class TaxRate:
-    """매도대금 대비 세율(분수, ``0.0015`` = 0.15%)."""
+    """매도대금 대비 세율(분수, ``0.0015`` = 0.15%).
+
+    Attributes:
+        securities_tax: 증권거래세율.
+        rural_special_tax: 농어촌특별세율(KOSDAQ 은 0).
+    """
 
     securities_tax: Decimal
     rural_special_tax: Decimal = Decimal("0")
 
     @property
     def total(self) -> Decimal:
+        """증권거래세 + 농특세 합계 세율."""
         return self.securities_tax + self.rural_special_tax
 
 
 @dataclass(frozen=True)
 class _TaxPeriod:
+    """한 시행일부터 적용되는 시장별 세율 구간.
+
+    Attributes:
+        effective: 시행일.
+        kospi: KOSPI 세율.
+        kosdaq: KOSDAQ(·KONEX) 세율.
+    """
+
     effective: date
     kospi: TaxRate
     kosdaq: TaxRate
 
 
 def _bp(securities: str, rural: str = "0") -> TaxRate:
-    """퍼센트 문자열 → 분수 ``TaxRate`` (``"0.05"`` → ``Decimal("0.0005")``)."""
+    """퍼센트 문자열 → 분수 ``TaxRate`` (``"0.05"`` → ``Decimal("0.0005")``).
+
+    Args:
+        securities: 증권거래세율(퍼센트 문자열).
+        rural: 농특세율(퍼센트 문자열).
+
+    Returns:
+        분수 세율의 :class:`TaxRate`.
+    """
     return TaxRate(Decimal(securities) / 100, Decimal(rural) / 100)
 
 
@@ -73,6 +95,13 @@ def tax_rate(on: date, market: Any) -> TaxRate:
     """``on`` 날짜 매도에 적용되는 세율. ``market`` 은 ``Market.parse`` 가 받는 무엇이든.
 
     ``datetime`` 을 넘기면 날짜 부분만 쓴다. KONEX 는 KOSDAQ 세율(미검증, 모듈 설명 참고).
+
+    Args:
+        on: 매도일.
+        market: ``Market.parse`` 가 받는 시장 값.
+
+    Returns:
+        그날 그 시장에 적용되는 :class:`TaxRate`.
     """
     day = on.date() if hasattr(on, "date") and callable(on.date) else on
     period = TAX_SCHEDULE[bisect.bisect_right(_EFFECTIVE, day) - 1]
@@ -81,5 +110,13 @@ def tax_rate(on: date, market: Any) -> TaxRate:
 
 
 def sell_tax_rate(on: date, market: Any) -> float:
-    """리서치 코드용 float 총 세율(증권거래세 + 농특세)."""
+    """리서치 코드용 float 총 세율(증권거래세 + 농특세).
+
+    Args:
+        on: 매도일.
+        market: ``Market.parse`` 가 받는 시장 값.
+
+    Returns:
+        총 세율(분수).
+    """
     return float(tax_rate(on, market).total)

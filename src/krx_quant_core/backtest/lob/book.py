@@ -23,6 +23,12 @@ class BookGrid:
     """``(n초, levels)`` 호가창. 스냅샷이 없는 초는 직전 유효 스냅샷을 채운다(장 초반은 nan).
 
     ``bid_px[s, 0]`` 이 매수1호가. 잔량은 주 단위 float.
+
+    Attributes:
+        bid_px: ``(n, levels)`` 매수호가.
+        bid_qty: ``(n, levels)`` 매수 잔량.
+        ask_px: ``(n, levels)`` 매도호가.
+        ask_qty: ``(n, levels)`` 매도 잔량.
     """
 
     bid_px: NDArray[np.float64]
@@ -32,10 +38,12 @@ class BookGrid:
 
     @property
     def n(self) -> int:
+        """초 격자 길이."""
         return int(self.bid_px.shape[0])
 
     @property
     def levels(self) -> int:
+        """호가 단계 수."""
         return int(self.bid_px.shape[1])
 
 
@@ -46,6 +54,14 @@ class LevelTrades:
     ``buy_vol`` 은 매수 주도(매도호가를 친) 체결, ``sell_vol`` 은 매도 주도(매수호가를 친)
     체결 주수. ``side`` 가 0 이나 결측이면 양쪽에 모두 넣는다(어느 대기열을 줄였는지 모름).
     ``lo``/``hi`` 는 그 초 체결가 최저·최고(체결 없으면 nan).
+
+    Attributes:
+        ptr: 길이 ``n+1`` 행 포인터.
+        price: 행별 체결가.
+        buy_vol: 행별 매수 주도 체결 주수.
+        sell_vol: 행별 매도 주도 체결 주수.
+        lo: 초별 최저 체결가.
+        hi: 초별 최고 체결가.
     """
 
     ptr: NDArray[np.int64]
@@ -67,6 +83,18 @@ def build_book_grid(
 
     ``bid1 > 0`` 且 ``ask1 > 0`` 인 스냅샷만 쓴다(:func:`~.grid.aggregate_seconds` 와 같은 기준).
     가격 0 인 깊은 단계는 nan(그 단계 없음)으로 둔다.
+
+    Args:
+        quotes: 호가 스냅샷 프레임.
+        levels: 쓸 호가 단계 수.
+        start_sec: 격자 시작(자정 기준 초).
+        end_sec: 격자 끝(자정 기준 초, 미포함).
+
+    Returns:
+        직전 유효 스냅샷으로 채운 :class:`BookGrid`.
+
+    Raises:
+        ValueError: 필요한 열이 없을 때.
     """
     n = end_sec - start_sec
     cols = [f"{p}{i}" for p in ("bid", "bidqty", "ask", "askqty") for i in range(1, levels + 1)]
@@ -113,7 +141,19 @@ def build_level_trades(
     start_sec: int = SESSION_START_SEC,
     end_sec: int = SESSION_END_SEC,
 ) -> LevelTrades:
-    """``ticks``(``ts, price, volume, side``) → :class:`LevelTrades`."""
+    """``ticks``(``ts, price, volume, side``) → :class:`LevelTrades`.
+
+    Args:
+        ticks: 체결 틱 프레임.
+        start_sec: 격자 시작(자정 기준 초).
+        end_sec: 격자 끝(자정 기준 초, 미포함).
+
+    Returns:
+        초·가격별 체결량 :class:`LevelTrades`.
+
+    Raises:
+        ValueError: 필요한 열이 없을 때.
+    """
     miss = [c for c in ("ts", "price", "volume", "side") if c not in ticks.columns]
     if miss:
         raise ValueError(f"ticks missing columns: {miss}")

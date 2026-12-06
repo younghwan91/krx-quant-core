@@ -52,6 +52,14 @@ ON CONFLICT (run_id) DO UPDATE SET status = EXCLUDED.status, ended_at = EXCLUDED
 
 
 def _params(row: dict[str, Any]) -> dict[str, Any]:
+    """실행 기록 행을 upsert SQL 파라미터로 바꾼다.
+
+    Args:
+        row: ``RUNS.jsonl`` 한 행.
+
+    Returns:
+        SQL 이름 파라미터 dict(``result``·``row`` 는 JSON 문자열).
+    """
     p = {k: row.get(k) for k in ("run_id", "label", "repo", "git_sha", "host", "fingerprint",
                                  "ts", "status")}  # fmt: skip
     p["result"] = json.dumps(row.get("result"), ensure_ascii=False, default=str)
@@ -60,6 +68,11 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _connect() -> Any:
+    """``KR_QUANT_DB`` 로 Postgres 에 연결한다.
+
+    Returns:
+        psycopg 연결, DSN 이 없거나 psycopg 가 없으면 ``None``.
+    """
     dsn = config.db_dsn()  # data.db.resolve_dsn 과 같은 변수. .env 는 찾지 않는다
     if not dsn:
         return None
@@ -72,6 +85,12 @@ def _connect() -> Any:
 
 
 def _write(conn: Any, rows: list[dict[str, Any]]) -> None:
+    """테이블을 만들고(없으면) 행들을 upsert 한 뒤 커밋한다.
+
+    Args:
+        conn: psycopg 연결.
+        rows: ``RUNS.jsonl`` 행 목록.
+    """
     with conn.cursor() as cur:
         cur.execute(DDL)
         for row in rows:
@@ -81,7 +100,14 @@ def _write(conn: Any, rows: list[dict[str, Any]]) -> None:
 
 
 def upsert(row: dict[str, Any]) -> bool:
-    """행 하나를 색인에 반영. 성공이면 ``True``, 건너뛰거나 실패하면 ``False``(경고 로그)."""
+    """행 하나를 색인에 반영. 성공이면 ``True``, 건너뛰거나 실패하면 ``False``(경고 로그).
+
+    Args:
+        row: ``RUNS.jsonl`` 한 행.
+
+    Returns:
+        반영했으면 ``True``.
+    """
     try:
         conn = _connect()
         if conn is None:
@@ -95,7 +121,17 @@ def upsert(row: dict[str, Any]) -> bool:
 
 
 def sync(repo_root: Path | str) -> int:
-    """``research/runs/*/RUNS.jsonl`` 전체를 색인에 다시 쓴다. 반영한 행 수. DB 없으면 예외."""
+    """``research/runs/*/RUNS.jsonl`` 전체를 색인에 다시 쓴다. 반영한 행 수. DB 없으면 예외.
+
+    Args:
+        repo_root: 레포 루트.
+
+    Returns:
+        반영한 행 수.
+
+    Raises:
+        RuntimeError: ``KR_QUANT_DB`` 가 없거나 psycopg 가 없을 때.
+    """
     from .gitstate import runs_root
 
     rows: list[dict[str, Any]] = []

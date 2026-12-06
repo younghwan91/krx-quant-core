@@ -50,6 +50,16 @@ class Trade:
 
     ``side`` 는 포지션 방향(``"long"``·``"short"``)이다 — 주문 방향(BUY/SELL)이 아니다.
     ``market`` 은 비용 함수가 KOSPI/KOSDAQ 세율을 고를 수 있게 실어 나른다.
+
+    Attributes:
+        code: 종목 코드.
+        side: 포지션 방향(``"long"``·``"short"``).
+        entry_ts: 진입 시각.
+        entry_price: 진입가.
+        exit_ts: 청산 시각. 미청산이면 None.
+        exit_price: 청산가. 미청산이면 None.
+        qty: 수량.
+        market: 시장 구분(기본 ``"KOSPI"``).
     """
 
     code: str
@@ -63,6 +73,7 @@ class Trade:
 
     @property
     def closed(self) -> bool:
+        """청산 시각과 청산가가 모두 있으면 True."""
         return self.exit_ts is not None and self.exit_price is not None
 
     @property
@@ -84,7 +95,15 @@ class Trade:
 
 @dataclass(frozen=True)
 class TradeResult:
-    """비용을 뗀 트레이드. ``pnl`` = ``gross_pnl - cost`` (원)."""
+    """비용을 뗀 트레이드. ``pnl`` = ``gross_pnl - cost`` (원).
+
+    Attributes:
+        trade: 원래 트레이드.
+        gross_pnl: 비용 전 손익(원).
+        cost: 왕복 총비용(원).
+        pnl: 순손익(원).
+        pnl_pct: 비용 전 가격 수익률.
+    """
 
     trade: Trade
     gross_pnl: float
@@ -94,10 +113,12 @@ class TradeResult:
 
     @property
     def entry_ts(self) -> datetime:
+        """원래 트레이드의 진입 시각."""
         return self.trade.entry_ts
 
     @property
     def exit_ts(self) -> datetime | None:
+        """원래 트레이드의 청산 시각. 미청산이면 None."""
         return self.trade.exit_ts
 
 
@@ -107,6 +128,13 @@ def apply_costs(trades: Iterable[Trade], cost_fn: Callable[[Trade], float]) -> l
     비용 모델은 여기서 정하지 않는다(``krx_quant_core.costs`` 나 소비자 몫). 미청산
     트레이드는 비용을 부르지 않고 손익 0 으로 둔다 — 아직 안 판 것에 매도세를 물리면
     안 된다. ``pnl_pct`` 는 daytrade 관례대로 **비용 전** 가격 수익률이다.
+
+    Args:
+        trades: 트레이드들.
+        cost_fn: 청산된 트레이드의 왕복 총비용(원)을 내는 함수.
+
+    Returns:
+        입력 순서 그대로의 :class:`TradeResult` 목록.
     """
     out: list[TradeResult] = []
     for t in trades:
@@ -121,7 +149,27 @@ def apply_costs(trades: Iterable[Trade], cost_fn: Callable[[Trade], float]) -> l
 
 @dataclass(frozen=True)
 class PerformanceMetrics:
-    """daytrade-it ``BacktestMetrics`` 와 같은 필드·타입."""
+    """daytrade-it ``BacktestMetrics`` 와 같은 필드·타입.
+
+    Attributes:
+        total_return: 총 순손익(원).
+        total_return_pct: 총수익률(초기자본 대비, 4자리).
+        annualized_return: 달력일 기준 연환산 수익률(4자리).
+        sharpe_ratio: 일간 수익률 Sharpe(2자리).
+        sortino_ratio: 일간 수익률 Sortino(2자리).
+        max_drawdown: 최대낙폭 금액(초기자본 기준, 2자리).
+        max_drawdown_pct: 최대낙폭 비율(4자리).
+        win_rate: 승률(4자리).
+        profit_factor: 총이익/총손실(2자리, 손실 없으면 999).
+        total_trades: 청산 트레이드 수.
+        winning_trades: 이긴 트레이드 수.
+        losing_trades: 진 트레이드 수.
+        avg_win: 평균 이익(2자리).
+        avg_loss: 평균 손실 절댓값(2자리).
+        avg_trade_duration_hours: 평균 보유 시간(시간, 1자리).
+        best_trade: 최대 순손익(2자리).
+        worst_trade: 최소 순손익(2자리).
+    """
 
     total_return: Decimal
     total_return_pct: Decimal
@@ -143,12 +191,29 @@ class PerformanceMetrics:
 
 
 def _dec(x: Any) -> Decimal:
+    """값을 ``Decimal`` 로 바꾼다(이미 Decimal 이면 그대로, 아니면 str 경유).
+
+    Args:
+        x: 바꿀 값.
+
+    Returns:
+        ``Decimal`` 값.
+    """
     # daytrade 는 pnl 을 이미 Decimal(str(round(x, 2))) 로 들고 온다. float 가 들어와도
     # str 경유로 바꿔 Decimal 합산을 유지한다 — float 합으로 바꾸면 반올림 경계가 흔들린다.
     return x if isinstance(x, Decimal) else Decimal(str(x))
 
 
 def _ts(t: Any, which: str) -> datetime | None:
+    """트레이드 객체의 진입·청산 시각을 읽는다(``*_ts`` 먼저, 없으면 ``*_date``).
+
+    Args:
+        t: 트레이드 객체.
+        which: ``"entry"`` 또는 ``"exit"``.
+
+    Returns:
+        시각. 둘 다 없으면 None.
+    """
     # core 는 entry_ts/exit_ts, daytrade BacktestTrade 는 entry_date/exit_date 다.
     v = getattr(t, f"{which}_ts", None)
     if v is None:
@@ -173,6 +238,9 @@ def performance_metrics(
         equity_curve: ``{"equity": float, "drawdown": float}`` 점들(시간순).
         initial_capital: 초기자본.
         start_date, end_date: 연환산 기간(달력일).
+
+    Returns:
+        :class:`PerformanceMetrics`. 트레이드가 없으면 전부 0.
     """
     if not trades:
         zero = Decimal("0")

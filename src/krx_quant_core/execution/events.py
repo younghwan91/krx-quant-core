@@ -15,7 +15,17 @@ __all__ = ["Fill", "Holding", "OpenOrder", "OrderStatus", "normalize_ord_no"]
 
 
 class OrderStatus(StrEnum):
-    """주문 하나의 생애주기 상태. 로그·사유 문자열에 그대로 쓴다."""
+    """주문 하나의 생애주기 상태. 로그·사유 문자열에 그대로 쓴다.
+
+    Attributes:
+        BLOCKED: 가드·킬스위치가 막아 내지 않았다.
+        SUBMITTED: 제출됐고 아직 체결이 없다.
+        PARTIAL: 일부 체결.
+        FILLED: 전량 체결.
+        CANCELED: 취소됨.
+        REJECTED: 브로커가 rc≠0 으로 거부했다.
+        UNKNOWN: 나갔는지 모른다 — 재시도 금지.
+    """
 
     BLOCKED = "blocked"
     SUBMITTED = "submitted"
@@ -36,6 +46,12 @@ def normalize_ord_no(s: str) -> str:
     판별(:class:`~.oms.OrderManager`)과 누적 체결 추적(``KiwoomBroker``)이 조용히 어긋난다.
     전부 0 인 입력은 지워지지 않게 원문(공백 제거)을 돌려준다. ``PaperBroker`` 의
     ``"P000001"`` 같은 번호는 0 으로 시작하지 않으니 그대로다.
+
+    Args:
+        s: 주문번호 원문. ``None`` 이면 빈 문자열로 다룬다.
+
+    Returns:
+        선행 0 을 뗀 주문번호(전부 0 이면 공백만 뗀 원문).
     """
     text = str(s if s is not None else "").strip()
     return text.lstrip("0") or text
@@ -43,7 +59,16 @@ def normalize_ord_no(s: str) -> str:
 
 @dataclass(frozen=True)
 class Fill:
-    """체결 1건. :class:`~krx_quant_core.execution.book.PositionBook.apply` 의 입력."""
+    """체결 1건. :class:`~krx_quant_core.execution.book.PositionBook.apply` 의 입력.
+
+    Attributes:
+        ord_no: 주문번호.
+        code: 종목코드.
+        side: ``"buy"`` 또는 ``"sell"``.
+        qty: 체결 수량(주).
+        price: 체결가(원).
+        ts: 체결 시각.
+    """
 
     ord_no: str
     code: str
@@ -55,7 +80,13 @@ class Fill:
 
 @dataclass(frozen=True)
 class Holding:
-    """보유 1종목. 평단은 매수 fill 로 가중평균한 값."""
+    """보유 1종목. 평단은 매수 fill 로 가중평균한 값.
+
+    Attributes:
+        code: 종목코드.
+        qty: 보유 수량(주).
+        avg_price: 평균 매입가(원).
+    """
 
     code: str
     qty: int
@@ -64,7 +95,16 @@ class Holding:
 
 @dataclass(frozen=True)
 class OpenOrder:
-    """미체결 주문 1건."""
+    """미체결 주문 1건.
+
+    Attributes:
+        ord_no: 주문번호.
+        code: 종목코드.
+        side: 매매구분(``"buy"``/``"sell"``).
+        qty: 주문 수량(주).
+        remaining: 미체결 잔량(주).
+        price: 주문가(원).
+    """
 
     ord_no: str
     code: str

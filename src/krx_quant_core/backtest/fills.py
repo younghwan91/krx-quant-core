@@ -36,6 +36,14 @@ EPS = 1e-9
 
 
 def _check(basis: str) -> None:
+    """체결 판정 기준 문자열이 허용값인지 확인한다.
+
+    Args:
+        basis: ``"through"`` 또는 ``"touch"``.
+
+    Raises:
+        ValueError: ``basis`` 가 :data:`FILL_BASES` 에 없을 때.
+    """
     if basis not in FILL_BASES:
         raise ValueError(f"fill basis 는 {FILL_BASES} 중 하나여야 한다: {basis!r}")
 
@@ -44,6 +52,14 @@ def limit_buy_filled(limit: float, trade_price: float, basis: FillBasis = "throu
     """매수 지정가 ``limit`` 이 체결가 ``trade_price`` 틱으로 채워졌다고 볼 수 있나.
 
     through: ``trade_price < limit - EPS`` · touch: ``trade_price <= limit + EPS``.
+
+    Args:
+        limit: 매수 지정가.
+        trade_price: 틱 체결가.
+        basis: 판정 기준(``"through"`` 보수, ``"touch"`` 낙관).
+
+    Returns:
+        체결로 볼 수 있으면 True.
     """
     _check(basis)
     if basis == "through":
@@ -55,6 +71,14 @@ def limit_sell_filled(limit: float, trade_price: float, basis: FillBasis = "thro
     """매도 지정가 ``limit`` 이 채워졌다고 볼 수 있나 — 매수와 대칭(가격이 **위로** 가야 붙는다).
 
     through: ``trade_price > limit + EPS`` · touch: ``trade_price >= limit - EPS``.
+
+    Args:
+        limit: 매도 지정가.
+        trade_price: 틱 체결가.
+        basis: 판정 기준(``"through"`` 보수, ``"touch"`` 낙관).
+
+    Returns:
+        체결로 볼 수 있으면 True.
     """
     _check(basis)
     if basis == "through":

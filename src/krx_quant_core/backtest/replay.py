@@ -46,6 +46,11 @@ _KIND_ORDER: dict[type, int] = {Quote: 0, Trade: 1, Bar: 2}
 
 
 def _default_guard_config() -> OrderGuardConfig:
+    """리플레이 기본 가드 설정을 만든다.
+
+    Returns:
+        수량 상한만 둔 :class:`OrderGuardConfig`.
+    """
     # 리플레이 기본값: 수량 상한만 두고 가격 밴드·횟수 상한은 끈다(전략 검증이 목적).
     return OrderGuardConfig(
         max_qty=10, price_band_pct=0.0, max_orders_per_code=0, max_orders_total=0
@@ -60,6 +65,13 @@ class ReplayResult:
     기록 행(``"event"`` 키가 있는 행 — 예: 장부가 적용 못 한 ``unmatched_fill``)이다.
     둘을 섞으면 주문 수를 세는 쪽이 조용히 틀린다. ``trades`` 는 장부의 청산 원장
     (매도 fill 한 건당 한 행).
+
+    Attributes:
+        fills: 체결 프레임(열 = :class:`Fill` 필드).
+        orders: 주문 로그 중 주문 행.
+        book: 리플레이가 끝난 뒤의 장부.
+        trades: 장부의 청산 원장 프레임.
+        events: 주문 행이 아닌 기록 행.
     """
 
     fills: pd.DataFrame
@@ -70,6 +82,18 @@ class ReplayResult:
 
 
 def _frame_events(df: pd.DataFrame | None, cls: type) -> list[Event]:
+    """DataFrame 행들을 ``cls`` 이벤트 객체 목록으로 바꾼다.
+
+    Args:
+        df: 열 이름이 이벤트 필드명인 프레임. None 이면 빈 목록.
+        cls: 이벤트 클래스(:class:`Quote`·:class:`Trade`·:class:`Bar`).
+
+    Returns:
+        입력 행 순서대로의 이벤트 목록.
+
+    Raises:
+        ValueError: ``ts`` 에 NaT/빈 값이 있거나 ``code`` 열이 문자열이 아닐 때.
+    """
     if df is None:
         return []
     kind = cls.__name__
@@ -120,7 +144,16 @@ def _frame_events(df: pd.DataFrame | None, cls: type) -> list[Event]:
 
 
 def _frame_events_rows(df: pd.DataFrame, cls: type, names: list[str]) -> list[Event]:
-    """행 단위 원래 변환. 빠른 길이 같은 결과를 보장하지 못하는 입력용."""
+    """행 단위 원래 변환. 빠른 길이 같은 결과를 보장하지 못하는 입력용.
+
+    Args:
+        df: 이벤트 프레임.
+        cls: 이벤트 클래스.
+        names: ``cls`` 필드 중 ``df`` 에 있는 열 이름.
+
+    Returns:
+        입력 행 순서대로의 이벤트 목록.
+    """
     out: list[Event] = []
     for row in df[names].to_dict("records"):
         kw = {}
@@ -152,12 +185,32 @@ def merge_events(
     ``ts`` 가 tz-naive 면 **KST 로 붙인다**(KRX 데이터는 KST 벽시계로 저장된다). naive 와
     aware 가 섞이면 정렬 비교가 ``TypeError`` 로 터지고, 전략이 ``now_kst()``(aware)와
     비교할 때도 터진다. 이미 aware 인 값은 그 시간대 그대로 둔다(같은 순간이면 비교 동일).
+
+    Args:
+        quotes: 호가 프레임(:class:`Quote` 필드).
+        trades: 체결 프레임(:class:`Trade` 필드).
+        bars: 봉 프레임(:class:`Bar` 필드).
+
+    Returns:
+        시각순으로 정렬된 이벤트 목록.
     """
     evs = _frame_events(quotes, Quote) + _frame_events(trades, Trade) + _frame_events(bars, Bar)
     return sorted(evs, key=lambda e: (e.ts, _KIND_ORDER[type(e)]))
 
 
 def _liquidate(book: PositionBook, events: list[Event]) -> list[Fill]:
+    """남은 보유를 종목별 마지막 관측가로 장부에서 청산한다.
+
+    Args:
+        book: 청산을 적용할 장부.
+        events: 리플레이한 이벤트 목록.
+
+    Returns:
+        장부에 적용한 ``ord_no="END"`` 매도 체결 목록.
+
+    Raises:
+        ValueError: 보유 종목의 관측 가격이 하나도 없을 때.
+    """
     last: dict[str, tuple[float, datetime]] = {}
     for ev in events:
         if isinstance(ev, Bar):
@@ -194,6 +247,13 @@ def run_replay(
     """``events`` 를 순서대로 ``PaperBroker`` 위 엔진에 먹이고 결과를 모은다.
 
     Args:
+        strategy: 실매매와 같은 전략 객체.
+        events: 시각순 이벤트(:func:`merge_events` 결과 등).
+        guard_config: 주문 가드 설정. None 이면 리플레이 기본값.
+        kill_config: 킬스위치 설정. None 이면 킬스위치 없음.
+        fill_basis: ``PaperBroker`` 지정가 체결 판정 기준.
+        latency_sec: ``PaperBroker`` 체결 지연(초).
+        market_of: 종목 코드 → 시장 구분 함수(장부 비용용).
         cost_model: 장부(:class:`PositionBook`)가 청산 때 뺄 비용 모델. 기본은 장부 기본값
             (슬리피지 0 — 체결가에 이미 들어 있다). daytrade-it 처럼 자기 비용 모델이 있으면
             넘긴다(전엔 체결을 두 번째 장부에 다시 적어야 했다).
@@ -202,10 +262,14 @@ def run_replay(
             ``fill_basis`` 를 거치지 않는 회계상 청산이다 — 가격은 매수1호가가 아니라 마지막
             체결가/종가일 수 있고(원 단위 반올림), 시각은 그 관측 시각이다(지연 체결보다
             이를 수 있다).
+
+    Returns:
+        체결·주문·장부·청산 원장을 담은 :class:`ReplayResult`.
     """
     engine: EngineCore | None = None
 
     def clock() -> datetime:
+        """이벤트 시계. 엔진 시각이 없으면 1970-01-01 KST."""
         return (engine.ctx.now if engine is not None else None) or _EPOCH
 
     broker = PaperBroker(fill_basis=fill_basis, latency_sec=latency_sec)

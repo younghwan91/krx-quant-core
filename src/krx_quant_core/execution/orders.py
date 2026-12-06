@@ -57,6 +57,15 @@ def cancel_body(
 
     인자 이름 ``org_ord_no`` 는 호출부 호환을 위해 그대로 둔다. 만든 바디는
     :func:`~.kiwoom_spec.validate_order_body` 로 스펙 필드를 확인한 뒤 돌려준다.
+
+    Args:
+        org_ord_no: 취소할 원주문번호.
+        code: 종목코드.
+        qty: 취소 수량(``0`` = 잔량 전부).
+        exchange: 국내거래소구분(``dmst_stex_tp``).
+
+    Returns:
+        kt10003 요청 바디.
     """
     body: CancelBody = {
         "dmst_stex_tp": exchange,
@@ -81,6 +90,17 @@ def modify_body(
     필드명·순서는 공식 스펙 kt10002 그대로다: ``dmst_stex_tp`` · ``orig_ord_no`` ·
     ``stk_cd`` · ``mdfy_qty`` · ``mdfy_uv`` (+ 선택 ``mdfy_cond_uv``, ``cond_price`` 가
     있을 때만). **실주문으로는 확인 전**이다 — :mod:`.kiwoom_spec` 머리말 참고.
+
+    Args:
+        org_ord_no: 정정할 원주문번호.
+        code: 종목코드.
+        qty: 정정 수량(``0`` = 잔량 전부).
+        price: 정정 단가(원).
+        exchange: 국내거래소구분(``dmst_stex_tp``).
+        cond_price: 정정 조건단가(원). ``None`` 이면 필드를 넣지 않는다.
+
+    Returns:
+        kt10002 요청 바디.
     """
     body: ModifyBody = {
         "dmst_stex_tp": exchange,
@@ -97,7 +117,16 @@ def modify_body(
 
 @dataclass(frozen=True)
 class OrderIntent:
-    """낼(또는 낼 뻔한) 주문 하나. 종목·수량·가격·매수/매도."""
+    """낼(또는 낼 뻔한) 주문 하나. 종목·수량·가격·매수/매도.
+
+    Attributes:
+        code_names: 로그·사유 문자열에 붙일 종목명 표(클래스 변수).
+        side: ``"buy"`` | ``"sell"`` (취소 기록용 ``"cancel"``).
+        code: 6자리 종목코드.
+        qty: 주문 수량(주).
+        price: 지정가(원).
+        exchange: 국내거래소구분.
+    """
 
     #: 로그·사유 문자열에 붙일 종목명 표. 코어는 비어 있다 — 계좌별 표는 서브클래스가 둔다.
     code_names: ClassVar[Mapping[str, str]] = MappingProxyType({})
@@ -109,6 +138,14 @@ class OrderIntent:
     exchange: str = DEFAULT_EXCHANGE
 
     def api_id(self) -> str:
+        """매매구분에 맞는 키움 주문 API ID.
+
+        Returns:
+            매수면 ``BUY_API_ID``, 매도면 ``SELL_API_ID``.
+
+        Raises:
+            ValueError: ``side`` 가 ``"buy"``·``"sell"`` 이 아닐 때.
+        """
         if self.side == "buy":
             return BUY_API_ID
         if self.side == "sell":
@@ -116,7 +153,11 @@ class OrderIntent:
         raise ValueError(f"알 수 없는 매매구분: {self.side!r}")
 
     def body(self) -> OrderBody:
-        """키움 주문 바디. 수량·가격은 문자열. **지정가만** 낸다."""
+        """키움 주문 바디. 수량·가격은 문자열. **지정가만** 낸다.
+
+        Returns:
+            매수·매도 주문 요청 바디.
+        """
         return {
             "dmst_stex_tp": self.exchange,
             "stk_cd": self.code,
@@ -126,7 +167,14 @@ class OrderIntent:
         }
 
     def cancel_body(self, org_ord_no: str) -> CancelBody:
-        """이 intent 의 종목·수량·거래소로 만든 취소 바디."""
+        """이 intent 의 종목·수량·거래소로 만든 취소 바디.
+
+        Args:
+            org_ord_no: 취소할 원주문번호.
+
+        Returns:
+            kt10003 요청 바디.
+        """
         return cancel_body(org_ord_no, self.code, self.qty, self.exchange)
 
     def modify_body(self, org_ord_no: str) -> ModifyBody:
@@ -134,6 +182,11 @@ class OrderIntent:
         return modify_body(org_ord_no, self.code, self.qty, self.price, self.exchange)
 
     def describe(self) -> str:
+        """사람이 읽는 한 줄 주문 설명.
+
+        Returns:
+            ``"매수 지정가  종목  N주 @ 가격원 [거래소]"`` 모양의 문자열.
+        """
         kind = "매수" if self.side == "buy" else "매도"
         name = self.code_names.get(self.code, "")
         tag = f"{name}({self.code})" if name else self.code
@@ -142,7 +195,18 @@ class OrderIntent:
 
 @dataclass
 class OrderResult:
-    """주문 제출 결과. dry-run 이면 ``submitted=False`` 이고 POST 안 함."""
+    """주문 제출 결과. dry-run 이면 ``submitted=False`` 이고 POST 안 함.
+
+    Attributes:
+        intent: 제출한(또는 막힌) 주문.
+        dry_run: dry-run 이었는가.
+        submitted: 실제 POST 했는가.
+        blocked: 가드·킬이 막았는가.
+        blocked_reason: 막힌 사유.
+        ord_no: 브로커가 준 주문번호.
+        return_code: 브로커 응답 ``return_code``.
+        return_msg: 브로커 응답 메시지(거부 사유).
+    """
 
     intent: OrderIntent
     dry_run: bool
@@ -155,7 +219,11 @@ class OrderResult:
 
     @property
     def ok(self) -> bool:
-        """실주문이 성공했거나(dry 아님·rc0) dry-run 으로 통과했는가."""
+        """실주문이 성공했거나(dry 아님·rc0) dry-run 으로 통과했는가.
+
+        Returns:
+            막히지 않았고 dry-run 이거나 rc0 으로 제출됐으면 True.
+        """
         if self.blocked:
             return False
         if self.dry_run:
@@ -166,6 +234,12 @@ class OrderResult:
         """주문 로그 한 줄(:class:`~.schemas.OrderRecord`). **비밀(토큰·계좌번호)은 없다.**
 
         ``ts`` 기본값은 원본 그대로 naive 로컬시각이다(호스트가 KST 라는 가정).
+
+        Args:
+            ts: 기록 시각. ``None`` 이면 지금(naive 로컬).
+
+        Returns:
+            주문 로그 레코드(dict).
         """
         return {
             "ts": (ts or datetime.now()).isoformat(sep=" ", timespec="seconds"),  # noqa: DTZ005

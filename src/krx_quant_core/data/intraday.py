@@ -53,7 +53,15 @@ __all__ = [
 
 @dataclass(frozen=True)
 class DatasetSpec:
-    """장중 테이블 하나의 읽기 규칙. ``columns`` 는 (DB 열, 저장 자료형) — ``code``·``ts`` 제외."""
+    """장중 테이블 하나의 읽기 규칙. ``columns`` 는 (DB 열, 저장 자료형) — ``code``·``ts`` 제외.
+
+    Attributes:
+        name: 데이터셋(캐시) 이름.
+        table: DB 테이블 이름.
+        columns: (DB 열, 저장 자료형) 목록.
+        order: ``ORDER BY`` 열.
+        version: 캐시 스키마 버전.
+    """
 
     name: str
     table: str
@@ -63,6 +71,7 @@ class DatasetSpec:
 
     @property
     def names(self) -> tuple[str, ...]:
+        """값 열 이름들(``columns`` 순서)."""
         return tuple(c for c, _ in self.columns)
 
 
@@ -109,6 +118,14 @@ REGULAR_LAST_BAR = dtime(15, 32)
 
 
 def _sec(t: dtime) -> int:
+    """벽시계 시각 → 자정 기준 초.
+
+    Args:
+        t: 시각.
+
+    Returns:
+        자정부터의 초.
+    """
     return t.hour * 3600 + t.minute * 60 + t.second
 
 
@@ -117,11 +134,20 @@ TS_UNIT = "us" if int(pd.__version__.split(".")[0]) >= 3 else "ns"
 
 
 def _today_kst() -> date:
+    """KST 오늘 날짜."""
     return datetime.now(KST).date()
 
 
 def is_closed_day(day: date, *, today: date | None = None) -> bool:
-    """캐시해도 되는 날인가 — KST 오늘보다 이전."""
+    """캐시해도 되는 날인가 — KST 오늘보다 이전.
+
+    Args:
+        day: 확인할 날.
+        today: 테스트용 "오늘"(기본 KST 오늘).
+
+    Returns:
+        ``day`` 가 오늘보다 앞이면 ``True``.
+    """
     return day < (today or _today_kst())
 
 
@@ -129,6 +155,13 @@ def is_closed_day(day: date, *, today: date | None = None) -> bool:
 class CodeDay:
     """하루치 장중 데이터, 종목별 CSR. ``codes`` 는 정렬된 6자리 코드, 종목 ``i`` 의 행은
     ``ptr[i]:ptr[i+1]``. ``cols`` 의 배열은 모두 행 길이(``sec`` 포함). mmap 이면 읽기 전용이다.
+
+    Attributes:
+        dataset: 데이터셋 이름(:attr:`DatasetSpec.name`).
+        day: 그날.
+        codes: 정렬된 6자리 종목코드.
+        ptr: 종목별 행 경계(길이 ``len(codes) + 1``).
+        cols: 열 이름 → 행 길이 배열.
     """
 
     dataset: str
@@ -139,6 +172,11 @@ class CodeDay:
     _index: dict[str, int] = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        """``ptr``·열 길이를 검사하고 코드 색인을 만든다.
+
+        Raises:
+            ValueError: ``ptr`` 길이나 열 행 수가 맞지 않을 때.
+        """
         if len(self.ptr) != len(self.codes) + 1:
             raise ValueError("ptr must have len(codes) + 1 entries")
         n = int(self.ptr[-1]) if len(self.ptr) else 0
@@ -148,20 +186,32 @@ class CodeDay:
         self._index.update({str(c): i for i, c in enumerate(self.codes)})
 
     def __len__(self) -> int:
+        """전체 행 수."""
         return int(self.ptr[-1])
 
     def __contains__(self, code: object) -> bool:
+        """종목이 있는가.
+
+        Args:
+            code: 종목코드.
+
+        Returns:
+            있으면 ``True``.
+        """
         return code in self._index
 
     def __iter__(self) -> Iterator[str]:
+        """종목코드를 정렬 순서로 돈다."""
         return iter(self._index)
 
     @property
     def n_codes(self) -> int:
+        """종목 수."""
         return len(self.codes)
 
     @property
     def columns(self) -> tuple[str, ...]:
+        """열 이름들(``sec`` 포함)."""
         return tuple(self.cols)
 
     @property
@@ -170,15 +220,35 @@ class CodeDay:
         return int(sum(a.nbytes for a in self.cols.values()) + self.ptr.nbytes + self.codes.nbytes)
 
     def rows(self, code: str) -> slice:
+        """종목 하나의 행 범위.
+
+        Args:
+            code: 종목코드(없으면 ``KeyError``).
+
+        Returns:
+            ``ptr[i]:ptr[i+1]`` 슬라이스.
+        """
         i = self._index[code]
         return slice(int(self.ptr[i]), int(self.ptr[i + 1]))
 
     def get(self, code: str) -> dict[str, NDArray[Any]]:
-        """종목 하나의 열 배열(복사 없는 뷰). 없는 종목이면 ``KeyError``."""
+        """종목 하나의 열 배열(복사 없는 뷰). 없는 종목이면 ``KeyError``.
+
+        Args:
+            code: 종목코드.
+
+        Returns:
+            열 이름 → 그 종목 행의 뷰.
+        """
         s = self.rows(code)
         return {k: v[s] for k, v in self.cols.items()}
 
     def items(self) -> Iterator[tuple[str, dict[str, NDArray[Any]]]]:
+        """종목마다 (코드, :meth:`get` 결과).
+
+        Yields:
+            (종목코드, 열 이름 → 뷰) 쌍, 정렬 순서.
+        """
         for c in self._index:
             yield c, self.get(c)
 
@@ -186,6 +256,12 @@ class CodeDay:
         """``sec`` → ``datetime64`` (그날 자정 + 초, tz 없음 — DB 와 같은 KST 벽시계).
 
         단위는 :data:`TS_UNIT`(설치된 pandas 가 ``read_sql`` 로 내는 단위).
+
+        Args:
+            sec: 자정 기준 초 배열.
+
+        Returns:
+            ``datetime64[TS_UNIT]`` 배열.
         """
         base = np.datetime64(self.day.isoformat(), "s")
         ts = base + np.asarray(sec, np.int64).astype("timedelta64[s]")
@@ -195,6 +271,13 @@ class CodeDay:
         """DataFrame 브리지 — ``ts`` 복원, 정수열 int64(``read_sql`` 과 같은 의미).
 
         ``code`` 를 주면 그 종목만(``code`` 열 없음), ``None`` 이면 하루 전체(``code`` 범주형 열).
+
+        Args:
+            code: 종목코드(``None`` 이면 하루 전체).
+            columns: 낼 열(기본 전부, ``sec`` 는 ``ts`` 로 바뀐다).
+
+        Returns:
+            ``[code,] ts, 열…`` DataFrame.
         """
         names = [c for c in (columns or self.columns) if c != "sec"]
         if code is not None:
@@ -215,7 +298,14 @@ class CodeDay:
         return pd.DataFrame(data)
 
     def subset(self, codes: Sequence[str]) -> CodeDay:
-        """종목 부분집합(있는 것만, 정렬 유지). 행은 복사된다."""
+        """종목 부분집합(있는 것만, 정렬 유지). 행은 복사된다.
+
+        Args:
+            codes: 남길 종목코드들(없는 코드는 무시).
+
+        Returns:
+            새 :class:`CodeDay`.
+        """
         keep = sorted({c for c in codes if c in self._index})
         idx = [self._index[c] for c in keep]
         lens = np.array([self.ptr[i + 1] - self.ptr[i] for i in idx], np.int64)
@@ -236,6 +326,16 @@ class CodeDay:
 
 
 def _select(spec: DatasetSpec, day: date, codes: Sequence[str] | None) -> str:
+    """하루치 ``SELECT`` 문(``spec.order`` 정렬).
+
+    Args:
+        spec: 읽을 데이터셋 규칙.
+        day: 그날(``[day, day+1)`` 범위).
+        codes: 이 종목만(``None`` 이면 전 종목).
+
+    Returns:
+        ``code``·``ts``·값 열을 내는 ``SELECT`` 문.
+    """
     cols = ", ".join(("code", "ts", *spec.names))
     lo = sql_literal(day)
     hi = sql_literal(day + timedelta(days=1))
@@ -246,6 +346,20 @@ def _select(spec: DatasetSpec, day: date, codes: Sequence[str] | None) -> str:
 
 
 def _compact(values: pd.Series, dtype: str, name: str) -> NDArray[Any]:
+    """받은 열을 저장 자료형으로 줄인다(정수형이면 결측·범위·정수성 검사).
+
+    Args:
+        values: DB 에서 받은 열.
+        dtype: 저장 자료형 이름.
+        name: 열 이름(오류 메시지용).
+
+    Returns:
+        ``dtype`` 연속 배열.
+
+    Raises:
+        ValueError: 정수 열에 결측이나 정수가 아닌 값이 있을 때.
+        OverflowError: 값이 ``dtype`` 범위를 넘을 때.
+    """
     a = values.to_numpy()
     t = np.dtype(dtype)
     if t.kind in "iu":
@@ -262,6 +376,20 @@ def _compact(values: pd.Series, dtype: str, name: str) -> NDArray[Any]:
 def _from_db(
     spec: DatasetSpec, day: date, codes: Sequence[str] | None, conn: Any
 ) -> dict[str, Any]:
+    """하루치를 DB 에서 받아 CSR 열 배열로 만든다.
+
+    Args:
+        spec: 읽을 데이터셋 규칙.
+        day: 그날.
+        codes: 이 종목만(``None`` 이면 전 종목).
+        conn: DB 연결.
+
+    Returns:
+        ``codes``·``ptr``·``sec`` 와 ``spec`` 값 열 배열.
+
+    Raises:
+        ValueError: 초 미만 시각, 그날 밖의 행, 코드순이 아닌 행이 있을 때.
+    """
     names = ("code", "ts", *spec.names)
     # 정수열은 int64(실수열은 float64)로 받고 :func:`_compact` 가 범위를 검사하며 줄인다 — pandas C
     # 파서에 int32·int8 을 바로 주면 범위 초과가 **조용히 wrap** 된다(3e9 → −1.29e9). 결측이면
@@ -299,6 +427,17 @@ def _from_db(
 def _wrap(
     spec: DatasetSpec, day: date, parts: Mapping[str, Any], columns: Sequence[str]
 ) -> CodeDay:
+    """열 배열 묶음을 :class:`CodeDay` 로 감싼다.
+
+    Args:
+        spec: 데이터셋 규칙.
+        day: 그날.
+        parts: ``codes``·``ptr``·``sec``·값 열 배열.
+        columns: 담을 값 열(``sec`` 는 항상 담는다).
+
+    Returns:
+        :class:`CodeDay`.
+    """
     cols = {"sec": parts["sec"], **{c: parts[c] for c in columns}}
     return CodeDay(spec.name, day, np.asarray(parts["codes"]), np.asarray(parts["ptr"]), cols)
 
@@ -318,6 +457,8 @@ def load_day(
     """``spec`` 테이블의 하루. 닫힌 날이면 캐시(없으면 하루 전체를 한 번 받아 저장)에서 연다.
 
     Args:
+        spec: 읽을 데이터셋 규칙(:data:`TICKS`·:data:`QUOTES`·:data:`MINUTE_BARS`).
+        day: 그날(``datetime`` 이면 날짜만 쓴다).
         codes: 이 종목들만(캐시에서 읽으면 잘라내고, 오늘이면 그 종목만 쿼리).
         columns: 낼 열(``sec`` 는 항상 포함). 기본 ``spec`` 전체.
         conn: DB 연결. 없으면 캐시 미스일 때만 :func:`~.db.connect` 로 열고 닫는다.
@@ -329,6 +470,13 @@ def load_day(
     닫힌 날의 캐시는 그 뒤로 DB 를 다시 보지 않는다 — 하루가 백필되거나 재수집되면 ``refresh=True``.
     행이 0 인 날은 캐시하지 않는다. ``codes=[]`` 는 빈 결과, ``codes="005930"`` 처럼 문자열 하나는
     ``TypeError``(문자 단위로 돌아 조용히 빈 결과가 되는 걸 막는다).
+
+    Returns:
+        그날의 :class:`CodeDay`.
+
+    Raises:
+        TypeError: ``codes`` 가 문자열 하나일 때.
+        KeyError: ``columns`` 에 ``spec`` 에 없는 열이 있을 때.
     """
     if isinstance(day, datetime):
         day = day.date()
@@ -354,6 +502,14 @@ def load_day(
     full = ("codes", "ptr", "sec", *spec.names)
 
     def fetch(sel: Sequence[str] | None) -> dict[str, Any]:
+        """DB 에서 받는다(연결이 없으면 열고 닫는다).
+
+        Args:
+            sel: 이 종목만(``None`` 이면 전 종목).
+
+        Returns:
+            :func:`_from_db` 결과.
+        """
         own = conn is None
         c = connect() if own else conn
         try:
@@ -378,6 +534,14 @@ def load_day(
 
 
 def _empty(spec: DatasetSpec) -> dict[str, Any]:
+    """행이 없는 열 배열 묶음.
+
+    Args:
+        spec: 데이터셋 규칙.
+
+    Returns:
+        길이 0 의 ``codes``·``sec``·값 열과 ``ptr=[0]``.
+    """
     out: dict[str, Any] = {
         "codes": np.zeros(0, "<U6"),
         "ptr": np.zeros(1, np.int64),
@@ -388,6 +552,13 @@ def _empty(spec: DatasetSpec) -> dict[str, Any]:
 
 
 def _write_day(cache: ColumnStore, key: str, parts: Mapping[str, Any]) -> None:
+    """하루치를 캐시에 새 세대로 쓴다(호출부가 잠금을 잡고 있다).
+
+    Args:
+        cache: 캐시 저장소.
+        key: 날짜 키(ISO).
+        parts: :func:`_from_db` 결과.
+    """
     rows = {k: v for k, v in parts.items() if k not in ("codes", "ptr")}
     cache.write(
         key, rows, aux={"codes": parts["codes"], "ptr": parts["ptr"]}, replace=True, locked=True
@@ -395,13 +566,32 @@ def _write_day(cache: ColumnStore, key: str, parts: Mapping[str, Any]) -> None:
 
 
 def _read_day(cache: ColumnStore, key: str, want: Sequence[str], *, mmap: bool) -> dict[str, Any]:
+    """캐시에서 하루치를 읽는다(``codes``·``ptr`` 는 힙, 나머지는 ``mmap`` 에 따라).
+
+    Args:
+        cache: 캐시 저장소.
+        key: 날짜 키(ISO).
+        want: 읽을 값 열(``sec`` 는 항상 읽는다).
+        mmap: 값 열을 메모리 맵으로 열지 여부.
+
+    Returns:
+        ``codes``·``ptr``·``sec``·``want`` 배열.
+    """
     out = cache.read(key, ["codes", "ptr"], mmap=False)
     out.update(cache.read(key, ["sec", *want], mmap=mmap))
     return out
 
 
 def load_ticks(day: date, **kwargs: Any) -> CodeDay:
-    """하루치 체결(:data:`TICKS`). 인자는 :func:`load_day`."""
+    """하루치 체결(:data:`TICKS`). 인자는 :func:`load_day`.
+
+    Args:
+        day: 그날.
+        **kwargs: :func:`load_day` 의 키워드 인자.
+
+    Returns:
+        그날 체결 :class:`CodeDay`.
+    """
     return load_day(TICKS, day, **kwargs)
 
 
@@ -409,6 +599,17 @@ def load_quotes(day: date, *, levels: int = 10, **kwargs: Any) -> CodeDay:
     """하루치 호가 스냅샷(:data:`QUOTES`). ``levels`` 단계까지의 가격·잔량만 낸다.
 
     캐시는 10단계 전체를 저장한다(열 단위로 필요한 것만 읽힌다).
+
+    Args:
+        day: 그날.
+        levels: 낼 호가 단계 수(1~10). ``columns`` 를 주면 무시된다.
+        **kwargs: :func:`load_day` 의 키워드 인자.
+
+    Returns:
+        그날 호가 :class:`CodeDay`.
+
+    Raises:
+        ValueError: ``levels`` 가 1~10 밖일 때.
     """
     if not 1 <= levels <= 10:
         raise ValueError("levels must be 1..10")
@@ -425,6 +626,12 @@ def regular_session(bars: CodeDay) -> CodeDay:
     2026-09-14 부터 ``minute_bars`` 에 16:00~19:59 애프터마켓 봉(키움 KRX+NXT 통합)이 섞였다 —
     그대로 모으면 고가·저가·종가·거래량이 정규장 값이 아니다. 행은 복사된다(종목
     순서·``dataset``·``day`` 유지).
+
+    Args:
+        bars: 하루치 분봉(:func:`load_minute_bars`).
+
+    Returns:
+        정규장 봉만 남긴 새 :class:`CodeDay`.
     """
     sec = np.asarray(bars.cols["sec"])
     keep = (sec >= _sec(REGULAR_FIRST_BAR)) & (sec <= _sec(REGULAR_LAST_BAR))
@@ -440,9 +647,16 @@ def load_minute_bars(
     """하루치 분봉(:data:`MINUTE_BARS`). ``sec`` 는 분 시작 시각(초).
 
     Args:
+        day: 그날.
         session: ``"all"``(기본 — 테이블 그대로, 2026-09-14~ 애프터마켓 봉 포함) 또는 ``"regular"``
             (:func:`regular_session` — 09:00~15:32 봉만). 캐시는 어느 쪽이든 하루 전체를 저장한다.
         **kwargs: :func:`load_day`.
+
+    Returns:
+        그날 분봉 :class:`CodeDay`.
+
+    Raises:
+        ValueError: ``session`` 이 ``"all"``·``"regular"`` 가 아닐 때.
     """
     if session not in ("all", "regular"):
         raise ValueError("session must be 'all' or 'regular'")

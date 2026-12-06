@@ -58,6 +58,15 @@ def bootstrap_mean_ci(
 
     분위는 ``(1-ci)/2·100`` 로 계산한다 — ``ci=0.95`` 여도 부동소수 때문에 정확히 2.5 가
     아니다. swing-it 원본과 비트 단위로 같게 하려고 그 식을 그대로 둔다.
+
+    Args:
+        R: 표본(건당 수익·R-멀티플) 배열.
+        n_boot: 부트스트랩 반복 수.
+        seed: 난수 시드.
+        ci: 신뢰수준.
+
+    Returns:
+        ``(lo, hi)`` 신뢰구간. 유한 표본이 2개 미만이면 NaN 쌍.
     """
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]
@@ -79,6 +88,13 @@ def expected_max_sharpe_h0(n_trials: int, sr_std: float) -> float:
         SR0 ≈ sr_std · [ (1−γ)·Φ⁻¹(1 − 1/N) + γ·Φ⁻¹(1 − 1/(N·e)) ]
 
     ``sr_std`` 는 시행별 Sharpe 추정치의 표준편차, γ=Euler-Mascheroni. N≤1 이면 0.
+
+    Args:
+        n_trials: 독립 시행 수 N.
+        sr_std: 시행별 Sharpe 추정치의 표준편차.
+
+    Returns:
+        기대 최대 Sharpe SR0. N≤1 이거나 ``sr_std`` 가 유한하지 않으면 0.
     """
     if n_trials is None or n_trials <= 1 or not np.isfinite(sr_std):
         return 0.0
@@ -96,6 +112,16 @@ def probabilistic_sharpe(
 
     비정규성(음의 왜도·두꺼운 꼬리)과 표본길이 T 를 반영해 Sharpe 유의성을 깎는다.
     표본부족·퇴화(분모≤0)면 NaN.
+
+    Args:
+        sharpe: 관측 Sharpe(표본 단위).
+        benchmark: 비교 기준 Sharpe.
+        n_obs: 관측 수 T.
+        skew: 왜도.
+        kurtosis: 첨도(비초과, 정규=3).
+
+    Returns:
+        참 Sharpe 가 ``benchmark`` 를 넘을 확률.
     """
     if n_obs < 2 or not np.isfinite(sharpe):
         return NAN
@@ -112,6 +138,13 @@ def t_haircut(n_trials: int, *, alpha: float = 0.05) -> THaircut:
     단일검정 양측 α 의 문턱 t₀(≈1.96, α=0.05)는 N개 다중검정에서 α/N 로 조여져 문턱이
     상승한다. ``haircut_multiple`` = 조정문턱/기본문턱 → raw t 는 그만큼 약해 보인다.
     (참고: Harvey-Liu 는 새 팩터에 t>3.0 권고 — N≈20 이면 문턱이 대략 3.0.)
+
+    Args:
+        n_trials: 시행 수 N(1 미만은 1 로 본다).
+        alpha: 단일검정 양측 유의수준.
+
+    Returns:
+        기본·조정 문턱과 haircut 배수를 담은 dict.
     """
     base = _NORM.inv_cdf(1.0 - alpha / 2.0)
     n = max(int(n_trials), 1)
@@ -147,6 +180,17 @@ def deflated_sharpe(
     ``sr_std`` (시행별 Sharpe 추정치 표준편차)를 안 주면 H0 하의 Sharpe 추정량
     표준오차 ≈ 1/√(T−1) 로 근사한다. ``sharpe`` 는 표본(건당) Sharpe = mean/std.
     ``kurtosis`` 는 비초과(정규=3). 판정 아님 — 숫자만.
+
+    Args:
+        sharpe: 관측 Sharpe(표본 단위).
+        n_trials: 시도한 config 수 N.
+        n_obs: 관측 수 T.
+        skew: 왜도.
+        kurtosis: 첨도(비초과, 정규=3).
+        sr_std: 시행별 Sharpe 추정치 표준편차. ``None`` 이면 1/√(T−1).
+
+    Returns:
+        위에 적은 키의 리포트 dict.
     """
     n_obs = int(n_obs)
     if sr_std is None:
@@ -173,6 +217,13 @@ def deflated_sharpe_from_sample(R: np.ndarray, n_trials: int) -> DeflatedSharpeR
     퇴화 판정은 ``std < 1e-12`` 다. swing-it 원본은 ``std == 0`` 정확 비교라 0.3 처럼
     이진 표현이 안 되는 상수열에서 반올림 잔차(std≈1e-17)로 Sharpe 가 1e15 대로
     폭주했다 — 이식하면서 고쳤다(``stats.metrics.ann_sharpe`` 와 같은 문턱).
+
+    Args:
+        R: 표본(건당 수익·R-멀티플) 배열.
+        n_trials: 시도한 config 수 N.
+
+    Returns:
+        :func:`deflated_sharpe` 리포트 dict.
     """
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]

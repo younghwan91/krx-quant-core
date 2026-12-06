@@ -51,6 +51,26 @@ def optuna_search(
     objective 가 ``metric`` 키 없는 dict 를 돌려주면 그 trial 은 ``error`` 행(값 NaN)이다 —
     ``KeyError`` 로 study 전체가 죽지 않게. ``trials_dir`` 는 :func:`~.sweep.run_sweep` 과
     같다(swing-it 처럼 원장이 ``research/logs`` 에 있는 레포).
+
+    Args:
+        objective: config dict 를 받아 지표 dict 를 돌려주는 목적 함수.
+        space: optuna ``trial`` 을 받아 config dict 를 뽑는 함수.
+        label: 시행 원장·run 기록에 쓰는 스윕 이름.
+        repo_root: 실행 기록을 남길 레포 루트.
+        data: 이 스윕이 쓴 데이터 구간 명세.
+        n_trials: optuna 가 돌릴 trial 수.
+        n_jobs: optuna ``study.optimize`` 병렬 작업 수.
+        direction: ``"maximize"`` 또는 ``"minimize"``.
+        metric: objective 결과에서 최적화할 키.
+        seed: ``TPESampler`` 와 run 기록에 쓰는 시드.
+        allow_dirty: 작업 트리가 더러워도 실행을 허용할지.
+        trials_dir: 시행 원장 디렉터리. ``None`` 이면 기본 위치.
+
+    Returns:
+        trial 별 행 프레임·원장 시행 수·config 키를 담은 :class:`SweepResult`.
+
+    Raises:
+        ImportError: optuna 가 설치돼 있지 않을 때.
     """
     try:
         import optuna
@@ -63,6 +83,14 @@ def optuna_search(
     config_keys: list[str] = []
 
     def _objective(trial: Any) -> float:
+        """trial 하나를 원장에 적고 objective 를 돌려 최적화 값을 돌려준다.
+
+        Args:
+            trial: optuna ``Trial`` 객체.
+
+        Returns:
+            ``metrics[metric]`` 값. 실패하거나 키가 없으면 NaN.
+        """
         cfg = space(trial)
         if not config_keys:
             config_keys.extend(cfg.keys())

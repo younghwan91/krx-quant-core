@@ -42,7 +42,16 @@ _NAN = float("nan")
 
 @dataclass(frozen=True)
 class Quote:
-    """호가 1건(최우선 매수/매도 호가)."""
+    """호가 1건(최우선 매수/매도 호가).
+
+    Attributes:
+        ts: 호가 시각.
+        code: 종목코드.
+        bid: 최우선 매수호가.
+        ask: 최우선 매도호가.
+        bid_qty: 최우선 매수호가 잔량.
+        ask_qty: 최우선 매도호가 잔량.
+    """
 
     ts: datetime
     code: str
@@ -54,7 +63,14 @@ class Quote:
 
 @dataclass(frozen=True)
 class Trade:
-    """체결(틱) 1건."""
+    """체결(틱) 1건.
+
+    Attributes:
+        ts: 체결 시각.
+        code: 종목코드.
+        price: 체결가.
+        qty: 체결량.
+    """
 
     ts: datetime
     code: str
@@ -64,7 +80,17 @@ class Trade:
 
 @dataclass(frozen=True)
 class Bar:
-    """봉 1개. ``ts`` 는 봉이 **닫힌** 시각이어야 한다 — 종가를 그 시각에 안다고 보기 때문."""
+    """봉 1개. ``ts`` 는 봉이 **닫힌** 시각이어야 한다 — 종가를 그 시각에 안다고 보기 때문.
+
+    Attributes:
+        ts: 봉이 닫힌 시각.
+        code: 종목코드.
+        open: 시가.
+        high: 고가.
+        low: 저가.
+        close: 종가.
+        volume: 거래량.
+    """
 
     ts: datetime
     code: str
@@ -80,7 +106,13 @@ Event = Quote | Trade | Bar
 
 @dataclass
 class StrategyContext:
-    """전략이 보는 전부 — 주문 창구, 현재(이벤트) 시각, 종목별 마지막 이벤트."""
+    """전략이 보는 전부 — 주문 창구, 현재(이벤트) 시각, 종목별 마지막 이벤트.
+
+    Attributes:
+        oms: 주문 관리자.
+        now: 지금 처리 중인 이벤트의 시각. 시작 전이면 None.
+        last: 종목코드 → 마지막 이벤트.
+    """
 
     oms: OrderManager
     now: datetime | None = None
@@ -90,11 +122,28 @@ class StrategyContext:
 class Strategy(Protocol):
     """전략 프로토콜. ``on_start(ctx)``·``on_end(ctx)`` 는 선택 — 없으면 건너뛴다."""
 
-    def on_event(self, ev: Event, ctx: StrategyContext) -> None: ...
+    def on_event(self, ev: Event, ctx: StrategyContext) -> None:
+        """시세 이벤트 1건에 반응한다(체결은 이미 장부에 반영돼 있다).
+
+        Args:
+            ev: 이번 이벤트.
+            ctx: 전략 컨텍스트(주문 창구·시각·마지막 이벤트).
+        """
+        ...
 
 
 class EngineCore:
-    """이벤트 하나를 브로커 시세 → 체결 동기화 → 전략 순으로 흘린다."""
+    """이벤트 하나를 브로커 시세 → 체결 동기화 → 전략 순으로 흘린다.
+
+    Attributes:
+        strategy: 돌릴 전략.
+        oms: 주문 관리자.
+        ctx: 전략에 넘기는 컨텍스트.
+
+    Args:
+        strategy: 돌릴 전략.
+        oms: 주문 관리자(브로커가 ``PaperBroker`` 면 시세도 먹인다).
+    """
 
     def __init__(self, strategy: Strategy, oms: OrderManager) -> None:
         self.strategy = strategy
@@ -105,12 +154,20 @@ class EngineCore:
         self._last_quote: dict[str, Quote] = {}
 
     def start(self) -> None:
+        """전략에 ``on_start`` 가 있으면 부른다."""
         hook = getattr(self.strategy, "on_start", None)
         if hook is not None:
             hook(self.ctx)
 
     def feed(self, ev: Event) -> list[Fill]:
-        """이벤트 1건을 처리하고, 이번에 동기화된 체결을 돌려준다."""
+        """이벤트 1건을 처리하고, 이번에 동기화된 체결을 돌려준다.
+
+        Args:
+            ev: 처리할 시세 이벤트.
+
+        Returns:
+            이번 ``oms.sync()`` 로 장부에 반영된 체결.
+        """
         self.ctx.now = ev.ts
         self.ctx.last[ev.code] = ev
         broker = self.oms.broker
@@ -121,11 +178,21 @@ class EngineCore:
         return fills
 
     def end(self) -> None:
+        """전략에 ``on_end`` 가 있으면 부른다."""
         hook = getattr(self.strategy, "on_end", None)
         if hook is not None:
             hook(self.ctx)
 
     def _feed_paper(self, broker: PaperBroker, ev: Event) -> None:
+        """이벤트를 페이퍼 브로커의 시세로 먹여 대기 주문을 판정하게 한다.
+
+        Args:
+            broker: 페이퍼 브로커.
+            ev: 시세 이벤트.
+
+        Raises:
+            TypeError: ``Quote``·``Trade``·``Bar`` 가 아닌 이벤트일 때.
+        """
         if isinstance(ev, Quote):
             self._last_quote[ev.code] = ev
             broker.on_quote(ev.code, ev.ts, ev.bid, ev.ask)

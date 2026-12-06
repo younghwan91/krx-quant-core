@@ -22,6 +22,17 @@ __all__ = ["forward_max_last", "trailing_sums"]
 
 
 def _check_ts(ts: Any) -> NDArray[np.float64]:
+    """틱 시각 배열을 float64 로 바꾸고 1차원·유한·비감소인지 확인한다.
+
+    Args:
+        ts: 틱 시각(초) 배열 유사 객체.
+
+    Returns:
+        연속 float64 1차원 배열.
+
+    Raises:
+        ValueError: 1차원이 아니거나, 유한하지 않거나, 감소하는 구간이 있을 때.
+    """
     t = np.ascontiguousarray(ts, dtype=np.float64)
     if t.ndim != 1:
         raise ValueError("ts must be 1-D")
@@ -36,6 +47,16 @@ def _check_ts(ts: Any) -> NDArray[np.float64]:
 def _trailing(
     ts: NDArray[np.float64], vals: NDArray[np.float64], window: float
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """직전 창 합·건수 커널(두 포인터).
+
+    Args:
+        ts: 오름차순 틱 시각.
+        vals: ``(k, n)`` 값 행렬.
+        window: 창 길이(초). 양수.
+
+    Returns:
+        ``(sums, count)`` — ``(k, n)`` 합과 int64 ``(n,)`` 건수.
+    """
     k, n = vals.shape
     out = np.empty((k, n))
     count = np.zeros(n, np.int64)
@@ -63,8 +84,16 @@ def trailing_sums(
     누적 덧셈·창 밖 뺄셈을 원본(scalp-it ``tick_sanity.trailing_features``)과 같은 순서로 하므로
     합이 비트 단위로 같다 — 평균·비율은 호출부가 ``sums / count`` 처럼 같은 식으로 낸다.
 
+    Args:
+        ts: 오름차순 틱 시각(초).
+        *values: 합할 값 배열들. 각각 길이가 ``len(ts)``.
+        window: 창 길이(초). 양수.
+
     Returns:
         ``(sums, count)`` — ``sums`` 는 ``(len(values), n)``, ``count`` 는 int64 ``(n,)``.
+
+    Raises:
+        ValueError: ``window`` 가 양수가 아니거나 값 배열 길이가 ``len(ts)`` 와 다를 때.
     """
     if not window > 0:
         raise ValueError("window must be > 0")  # 0 이하면 왼쪽 포인터가 배열 끝을 넘는다
@@ -79,6 +108,16 @@ def trailing_sums(
 def _forward(
     ts: NDArray[np.float64], price: NDArray[np.float64], horizon: float
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """미래 창 최고가·마지막 틱 인덱스 커널(두 포인터 + 단조 덱).
+
+    Args:
+        ts: 오름차순 틱 시각.
+        price: 틱 체결가.
+        horizon: 미래 창 길이(초). 0 이상.
+
+    Returns:
+        ``(fmax, last)`` — 창이 비면 ``nan``·``-1``.
+    """
     n = ts.shape[0]
     fmax = np.full(n, np.nan)
     last = np.full(n, -1, np.int64)
@@ -112,6 +151,17 @@ def forward_max_last(
     창에 틱이 없으면 ``nan``·``-1``. MFE·종가수익은 ``fmax / entry - 1``,
     ``price[last] / entry - 1`` (scalp-it ``tick_sanity.forward_labels_all`` 과 같은 값).
     **미래를 본다** — 라벨 전용.
+
+    Args:
+        ts: 오름차순 틱 시각(초).
+        price: 틱 체결가. ``ts`` 와 길이가 같다.
+        horizon: 미래 창 길이(초). 0 이상.
+
+    Returns:
+        ``(fmax, last)`` — float64 최고가와 int64 마지막 틱 인덱스.
+
+    Raises:
+        ValueError: ``horizon`` 이 음수(또는 nan)이거나 ``ts``·``price`` 모양이 다를 때.
     """
     if not horizon >= 0:
         raise ValueError("horizon must be >= 0")

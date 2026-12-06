@@ -45,6 +45,21 @@ def matched_control(
     짝이 없는 strata 의 트레이드는 결과에 없고, ``attrs["unmatched"]`` 에 그 index 목록이 남는다.
     ``exclude_self`` 면 pool 과 trades 가 같은 index 공간일 때 자기 자신은 뽑지 않는다.
     strata 열이 없으면 ``KeyError`` 에 열 이름을 담는다.
+
+    Args:
+        trades: 신호 트레이드 프레임(strata 열 포함).
+        pool: 대조 후보 프레임(strata 열 포함).
+        strata: 층을 정하는 열 이름들.
+        n_per: 트레이드 하나당 뽑을 대조 수.
+        seed: 난수 시드.
+        exclude_self: True 면 트레이드 자신과 같은 index 의 풀 행은 뽑지 않는다.
+
+    Returns:
+        ``trade_idx``·``control_idx``·strata 열 프레임.
+        ``attrs["unmatched"]`` 에 짝 없는 트레이드 index 목록.
+
+    Raises:
+        KeyError: ``trades`` 나 ``pool`` 에 strata 열이 없을 때.
     """
     strata = list(strata)
     for col in strata:
@@ -91,6 +106,17 @@ def cluster_bootstrap_ci(
 
     ``weights`` 는 관측별 가중치(대조군 평균을 트레이드 1 : 대조 −1 로 접을 때 쓴다). 클러스터가
     2 개 미만이면 NaN 쌍.
+
+    Args:
+        values: 관측값 배열.
+        clusters: 관측별 클러스터(날짜) 라벨.
+        n_boot: 부트스트랩 반복 수.
+        seed: 난수 시드.
+        ci: 신뢰수준.
+        weights: 관측별 가중치. ``None`` 이면 모두 1.
+
+    Returns:
+        ``(lo, hi, boot_means)``. 클러스터가 2 개 미만이면 ``(nan, nan, 빈 배열)``.
     """
     values = np.asarray(values, float)
     clusters = np.asarray(clusters)
@@ -135,6 +161,18 @@ def cluster_bootstrap_diff_ci(
 
     클러스터는 날짜형(``date``·``datetime64``·``Timestamp``)이면 날짜로 맞춰 비교한다 — 한쪽은
     ``date``, 다른 쪽은 ``datetime64`` 여도 같은 날이 짝지어진다. 날짜형이 아니면 문자열로 비교.
+
+    Args:
+        a: 첫 표본 값.
+        a_clusters: ``a`` 의 관측별 클러스터(날짜) 라벨.
+        b: 둘째 표본 값.
+        b_clusters: ``b`` 의 관측별 클러스터(날짜) 라벨.
+        n_boot: 부트스트랩 반복 수.
+        seed: 난수 시드.
+        ci: 신뢰수준.
+
+    Returns:
+        ``(차, lo, hi, boot)``. 어느 쪽이든 비면 NaN 과 빈 배열.
     """
     a = np.asarray(a, float)
     b = np.asarray(b, float)
@@ -161,7 +199,15 @@ def cluster_bootstrap_diff_ci(
 
 
 def _cluster_keys(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """두 클러스터 배열을 같은 문자열 키로. 둘 다 날짜형이면 ``YYYY-MM-DD`` 로 정규화한다."""
+    """두 클러스터 배열을 같은 문자열 키로. 둘 다 날짜형이면 ``YYYY-MM-DD`` 로 정규화한다.
+
+    Args:
+        a: 첫 클러스터 배열.
+        b: 둘째 클러스터 배열.
+
+    Returns:
+        ``(a 키, b 키)`` 문자열 배열 쌍.
+    """
     out = []
     for x in (a, b):
         arr = np.asarray(x)
@@ -176,6 +222,22 @@ def _cluster_keys(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]
 
 @dataclass
 class MatchedAlpha:
+    """:func:`matched_alpha` 결과.
+
+    Attributes:
+        alpha: 트레이드 평균 − 대조 가중 평균.
+        ci_low: 클러스터 부트스트랩 CI 하한.
+        ci_high: 클러스터 부트스트랩 CI 상한.
+        p_greater: 부트스트랩 표본 중 alpha > 0 비율.
+        trade_mean: 짝지은 트레이드의 ``value`` 평균.
+        control_mean: 대조의 ``value`` 가중 평균.
+        n_trades: 짝지은 트레이드 수.
+        n_controls: 대조 행 수.
+        n_clusters: 클러스터(날짜) 수.
+        n_unmatched: 짝 없는 트레이드 수.
+        by_stratum: strata 조합별 alpha·n 프레임.
+    """
+
     alpha: float
     ci_low: float
     ci_high: float
@@ -207,6 +269,19 @@ def matched_alpha(
     ``controls`` 는 :func:`matched_control` 의 결과. 대조는 트레이드 하나당 ``n_per`` 개이므로
     각 대조에 ``1/n_per`` 가중치를 줘 트레이드 1 건 : 대조 1 건으로 맞춘다. 클러스터 열은 트레이드
     쪽에서 읽고 대조는 짝지은 트레이드의 클러스터를 따른다(같은 날 묶음).
+
+    Args:
+        trades: 신호 트레이드 프레임.
+        pool: 대조 후보 프레임.
+        controls: :func:`matched_control` 결과.
+        value: 비교할 값 열 이름.
+        cluster: 트레이드 쪽 클러스터 열 이름.
+        n_boot: 부트스트랩 반복 수.
+        seed: 난수 시드.
+        ci: 신뢰수준.
+
+    Returns:
+        alpha·CI·표본 수·층별 결과를 담은 :class:`MatchedAlpha`.
     """
     if len(controls) == 0:
         return MatchedAlpha(np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, 0, 0, 0,

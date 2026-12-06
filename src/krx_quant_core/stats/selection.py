@@ -44,6 +44,13 @@ def expected_max_of_m(values: Sequence[float] | np.ndarray, m: int) -> float:
 
     정렬한 값 v(0)≤…≤v(n−1) 에서 v(i) 가 최댓값일 확률은 C(i, m−1)/C(n, m) 이다.
     m=1 이면 평균, m≥n 이면 최댓값. 빈 입력이면 NaN.
+
+    Args:
+        values: 후보 점수들.
+        m: 뽑을 후보 수.
+
+    Returns:
+        최댓값의 기댓값. 빈 입력이거나 ``m < 1`` 이면 NaN.
     """
     v = np.sort(np.asarray(values, np.float64))
     n = len(v)
@@ -57,7 +64,17 @@ def expected_max_of_m(values: Sequence[float] | np.ndarray, m: int) -> float:
 
 
 def eligible_rows(rows: Sequence[Row], *, key: str, n_key: str, min_n: int) -> list[Row]:
-    """``pick()`` 의 필터 — ``n_key ≥ min_n`` 이고 ``key`` 가 NaN/None 이 아닌 행."""
+    """``pick()`` 의 필터 — ``n_key ≥ min_n`` 이고 ``key`` 가 NaN/None 이 아닌 행.
+
+    Args:
+        rows: 후보 행들.
+        key: 점수 열 이름.
+        n_key: 거래 수 열 이름.
+        min_n: 최소 거래 수.
+
+    Returns:
+        조건을 만족하는 행 목록(원래 순서).
+    """
     out = []
     for r in rows:
         n = r.get(n_key, 0)
@@ -69,7 +86,15 @@ def eligible_rows(rows: Sequence[Row], *, key: str, n_key: str, min_n: int) -> l
 
 
 def argmax_first(rows: Sequence[Row], key: str) -> Row | None:
-    """strict ``>`` 로 최대를 고른다 — 동점이면 **먼저 만난** 행. NaN/None 은 건너뛴다."""
+    """strict ``>`` 로 최대를 고른다 — 동점이면 **먼저 만난** 행. NaN/None 은 건너뛴다.
+
+    Args:
+        rows: 후보 행들.
+        key: 비교할 열 이름.
+
+    Returns:
+        ``key`` 가 최대인 행. 유효한 행이 없으면 ``None``.
+    """
     best: Row | None = None
     for r in rows:
         v = r.get(key)
@@ -82,7 +107,28 @@ def argmax_first(rows: Sequence[Row], key: str) -> Row | None:
 
 @dataclass
 class SelectionBiasReport:
-    """:func:`selection_bias_report` 의 결과. ``to_dict()`` 가 JSON 직렬화용."""
+    """:func:`selection_bias_report` 의 결과. ``to_dict()`` 가 JSON 직렬화용.
+
+    Attributes:
+        n_rows: 입력 행 수.
+        n_eligible: 필터를 통과한 행 수.
+        min_n: 적용한 최소 거래 수.
+        note: 계산을 건너뛴 이유(있을 때만).
+        pool: 후보 풀 요약 통계.
+        selected: 실제 규칙으로 뽑힌 행.
+        selected_by_pooled: 대안 규칙(풀링 평균 최대)으로 뽑힌 행.
+        same_selection: 두 규칙이 같은 행을 골랐는가.
+        premium_vs_random: 선택 점수 − 풀 평균.
+        premium_vs_median: 선택 점수 − 풀 중앙값.
+        expected_max_curve: m → 비복원 m 개 중 최댓값의 기댓값.
+        selected_gap: 선택 행의 ``key − pooled_key``.
+        selected_gap_pctile: 선택 gap 의 풀 내 분위.
+        rho_n_vs_score: 거래 수와 점수의 Spearman.
+        rho_n_vs_absdev: 거래 수와 중앙값 대비 절대편차의 Spearman.
+        rho_n_vs_absgap: 거래 수와 절대 gap 의 Spearman.
+        by_n_quartile: 거래 수 사분위별 요약.
+        rule_delta: 대안 규칙 − 실제 규칙 (score, pooled, n).
+    """
 
     n_rows: int
     n_eligible: int
@@ -109,6 +155,11 @@ class SelectionBiasReport:
     rule_delta: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
+        """JSON 직렬화용 dict. ``expected_max_curve`` 키는 문자열로 바꾼다.
+
+        Returns:
+            모든 필드를 담은 dict.
+        """
         d = asdict(self)
         d["expected_max_curve"] = {str(k): v for k, v in self.expected_max_curve.items()}
         return d
@@ -128,6 +179,17 @@ def selection_bias_report(
     세 가지를 낸다 — (1) 선택 프리미엄과 후보 수별 최댓값 기댓값 곡선, (2) 거래 수(``n_key``)와
     점수의 관계(적을수록 극단으로 가는가), (3) ``pooled_key`` 최대로 골랐다면 무엇이 뽑혔을까.
     ``key − pooled_key`` 를 gap 이라 부른다: 하루 거래 건수와 그날 성과의 공분산이다.
+
+    Args:
+        rows: 후보 행들.
+        key: 실제 선택 규칙의 점수 열(일평균).
+        pooled_key: 대안 규칙의 점수 열(풀링 평균).
+        n_key: 거래 수 열.
+        min_n: 최소 거래 수.
+        curve_m: 최댓값 기댓값 곡선을 찍을 후보 수들.
+
+    Returns:
+        :class:`SelectionBiasReport`. 후보가 2개 미만이면 ``note`` 만 채운다.
     """
     el = eligible_rows(rows, key=key, n_key=n_key, min_n=min_n)
     rep = SelectionBiasReport(n_rows=len(rows), n_eligible=len(el), min_n=min_n)

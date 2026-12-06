@@ -36,11 +36,26 @@ ROOT_ENV = config.DATA_ROOT_ENV
 
 
 def default_root() -> Path:
-    """``$KQC_DATA`` 또는 ``~/.kqc/data``. 부를 때마다 읽는다(:func:`.config.data_root`)."""
+    """``$KQC_DATA`` 또는 ``~/.kqc/data``.
+
+    Returns:
+        ``~`` 를 펼친 캐시 루트 경로.
+    """
     return config.data_root()
 
 
 def _safe(part: str) -> str:
+    """경로 한 조각이 디렉터리를 벗어나지 않는지 검사한다.
+
+    Args:
+        part: 데이터셋·키·열 이름 같은 경로 조각.
+
+    Returns:
+        검사를 통과한 ``part`` 그대로.
+
+    Raises:
+        ValueError: 비었거나 ``/``·NUL 을 담았거나 ``.`` 으로 시작할 때.
+    """
     if not part or "/" in part or part.startswith(".") or "\0" in part:
         raise ValueError(f"bad store path component: {part!r}")
     return part
@@ -53,35 +68,89 @@ class ColumnStore:
     디렉터리를 쓴다. ``write(replace=True)`` 는 새 세대에 전부 쓴 뒤 ``meta.json`` 을 원자적으로
     바꿔 가리킨다 — 다른 프로세스가 읽는 중이어도 옛 열과 새 열이 섞이지 않는다(직전 세대 하나는
     남겨 둬 이미 메타를 읽은 독자가 파일을 연다).
+
+    Attributes:
+        dataset: 데이터셋 이름(경로 조각 검사를 거친 값).
+        version: 스키마 버전(디렉터리 ``v{version}``).
+        root: 캐시 루트 디렉터리.
+
+    Args:
+        dataset: 데이터셋 이름.
+        version: 스키마 버전(기본 1).
+        root: 캐시 루트(``None`` 이면 :func:`default_root`).
     """
 
     def __init__(self, dataset: str, *, version: int = 1, root: Path | str | None = None) -> None:
+        """저장소를 연다(인자는 클래스 독스트링)."""
         self.dataset = _safe(dataset)
         self.version = int(version)
         self.root = Path(root).expanduser() if root is not None else default_root()
 
     def path(self, key: str) -> Path:
+        """키의 디렉터리 ``{root}/{dataset}/v{version}/{key}``.
+
+        Args:
+            key: 캐시 키(경로 조각 검사를 거친다).
+
+        Returns:
+            키 디렉터리 경로(만들지는 않는다).
+        """
         return self.root / self.dataset / f"v{self.version}" / _safe(key)
 
     def meta(self, key: str) -> dict[str, Any] | None:
-        """키의 메타데이터(없으면 ``None``)."""
+        """키의 메타데이터(없으면 ``None``).
+
+        Args:
+            key: 캐시 키.
+
+        Returns:
+            ``meta.json`` 내용. 없거나 깨졌으면 ``None``.
+        """
         try:
             return json.loads((self.path(key) / "meta.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
         except (OSError, json.JSONDecodeError):
             return None
 
     def columns(self, key: str) -> set[str]:
-        """키에 저장된 열 이름."""
+        """키에 저장된 열 이름.
+
+        Args:
+            key: 캐시 키.
+
+        Returns:
+            행 열과 보조 배열 이름의 합집합(캐시가 없으면 빈 집합).
+        """
         m = self.meta(key)
         return set(m.get("columns", {})) | set(m.get("aux", {})) if m else set()
 
     def has(self, key: str, columns: Iterable[str]) -> bool:
+        """키에 ``columns`` 가 모두 저장돼 있는가.
+
+        Args:
+            key: 캐시 키.
+            columns: 확인할 열 이름들.
+
+        Returns:
+            전부 있으면 ``True``.
+        """
         return set(columns) <= self.columns(key)
 
     def read(
         self, key: str, columns: Iterable[str], *, mmap: bool = True
     ) -> dict[str, NDArray[Any]]:
-        """열 배열들. ``mmap`` 이면 읽기 전용 메모리 맵(복사 없음), 아니면 힙에 읽는다."""
+        """열 배열들. ``mmap`` 이면 읽기 전용 메모리 맵(복사 없음), 아니면 힙에 읽는다.
+
+        Args:
+            key: 캐시 키.
+            columns: 읽을 열 이름들.
+            mmap: 읽기 전용 메모리 맵으로 열지 여부.
+
+        Returns:
+            열 이름 → 배열.
+
+        Raises:
+            KeyError: 키가 캐시돼 있지 않을 때.
+        """
         meta = self.meta(key)
         if meta is None:
             raise KeyError(f"{self.dataset}/{key} is not cached")
@@ -95,6 +164,12 @@ class ColumnStore:
     def lock(self, key: str) -> Iterator[None]:
         """키 단위 배타 잠금(프로세스 간, ``flock``). 캐시 미스 때 "다시 확인 → 받기 → 쓰기" 를
         감싸면 16 워커가 같은 날을 동시에 DB 에서 받지 않는다. 안에서는 ``write(locked=True)``.
+
+        Args:
+            key: 잠글 캐시 키(디렉터리가 없으면 만든다).
+
+        Yields:
+            ``None`` — 잠금을 잡은 동안.
         """
         d = self.path(key)
         d.mkdir(parents=True, exist_ok=True)
@@ -126,6 +201,17 @@ class ColumnStore:
           붙은 연도 캐시). 옛 열·info 는 따라오지 않는다.
         - ``locked=True``: 호출부가 이미 :meth:`lock` 을 잡고 있다(같은 프로세스에서 ``flock`` 을
           다시 잡으면 교착).
+
+        Args:
+            key: 캐시 키.
+            arrays: 행 열 이름 → 배열(길이가 모두 같아야 한다).
+            aux: 길이가 다른 보조 배열.
+            info: ``meta.json`` 의 ``info`` 에 합칠 값.
+            replace: 새 세대로 통째 교체할지 여부.
+            locked: 호출부가 이미 :meth:`lock` 을 잡았는지 여부.
+
+        Raises:
+            ValueError: ``arrays`` 의 길이가 서로 다를 때.
         """
         lens = {len(a) for a in arrays.values()}
         if len(lens) > 1:
@@ -145,6 +231,19 @@ class ColumnStore:
         n_new: int | None,
         replace: bool,
     ) -> None:
+        """:meth:`write` 의 본체 — 잠금을 잡은 채 열 파일과 ``meta.json`` 을 쓴다.
+
+        Args:
+            key: 캐시 키.
+            arrays: 행 열 이름 → 배열.
+            aux: 보조 배열 이름 → 배열.
+            info: ``meta.json`` 의 ``info`` 에 합칠 값.
+            n_new: 새 행 수(행 열이 없으면 ``None``).
+            replace: 새 세대로 통째 교체할지 여부.
+
+        Raises:
+            ValueError: 덧붙이기인데 저장된 행 수와 ``n_new`` 가 다를 때.
+        """
         base = self.path(key)
         old = self.meta(key)
         if replace or old is None:
@@ -174,6 +273,19 @@ class ColumnStore:
 
     @staticmethod
     def _save(d: Path, name: str, arr: NDArray[Any]) -> str:
+        """배열 하나를 ``{name}.npy`` 로 원자적으로 쓴다(임시 파일 → ``os.replace``).
+
+        Args:
+            d: 세대 디렉터리.
+            name: 열 이름.
+            arr: 저장할 배열(연속 배열로 바꿔 쓴다).
+
+        Returns:
+            저장한 배열의 자료형 문자열(``dtype.str``).
+
+        Raises:
+            TypeError: object 자료형 배열일 때.
+        """
         a = np.ascontiguousarray(arr)
         if a.dtype == object:
             raise TypeError(f"column {name!r} is object dtype — store fixed-width types")

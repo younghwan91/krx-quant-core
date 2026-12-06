@@ -35,7 +35,7 @@ from __future__ import annotations
 import math
 import time
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
@@ -110,6 +110,14 @@ _VERSION = 1
 
 
 def _as_day(d: date | datetime | str) -> date:
+    """날짜·시각·ISO 문자열을 ``date`` 로.
+
+    Args:
+        d: ``date``·``datetime`` 또는 ``YYYY-MM-DD`` 로 시작하는 문자열.
+
+    Returns:
+        그날의 ``date``.
+    """
     if isinstance(d, datetime):
         return d.date()
     if isinstance(d, date):
@@ -117,7 +125,16 @@ def _as_day(d: date | datetime | str) -> date:
     return date.fromisoformat(str(d)[:10])
 
 
-def _with_conn(conn: Any, fn: Any) -> Any:
+def _with_conn(conn: Any, fn: Callable[[Any], Any]) -> Any:
+    """``conn`` 으로 ``fn`` 을 부른다. ``conn`` 이 ``None`` 이면 새로 열고 끝나면 닫는다.
+
+    Args:
+        conn: DB 연결 또는 ``None``.
+        fn: 연결 하나를 받는 함수.
+
+    Returns:
+        ``fn`` 의 반환값.
+    """
     own = conn is None
     c = connect() if own else conn
     try:
@@ -129,7 +146,17 @@ def _with_conn(conn: Any, fn: Any) -> Any:
 
 def _fingerprint(conn: Any, table: str, lo: date, hi: date) -> list[Any]:
     """``(count, max(date), Σround(close×100), Σvolume)`` — 정수 합이라 병렬 집계 순서와 무관하다
-    (float 합은 PG 병렬 집계에서 실행마다 마지막 자리가 흔들려 캐시가 매번 무효가 됐다)."""
+    (float 합은 PG 병렬 집계에서 실행마다 마지막 자리가 흔들려 캐시가 매번 무효가 됐다).
+
+    Args:
+        conn: DB 연결.
+        table: 일봉 테이블 이름(이 모듈 상수만).
+        lo: 범위 첫날(포함).
+        hi: 범위 끝날(포함).
+
+    Returns:
+        ``[행 수, 마지막 날 문자열 또는 None, 종가 정수 합, 거래량 합]``.
+    """
     sql = (
         f"SELECT count(*), max(date), sum(CAST(round(close * 100) AS BIGINT)), "
         f"sum(CAST(volume AS BIGINT)) FROM {table} "
@@ -145,6 +172,17 @@ def _fingerprint(conn: Any, table: str, lo: date, hi: date) -> list[Any]:
 
 
 def _fetch(conn: Any, table: str, lo: date, hi: date) -> dict[str, Any]:
+    """일봉 범위를 ``COPY`` 로 받아 캐시에 둘 열 배열로 나눈다.
+
+    Args:
+        conn: DB 연결.
+        table: 일봉 테이블 이름(이 모듈 상수만).
+        lo: 범위 첫날(포함).
+        hi: 범위 끝날(포함).
+
+    Returns:
+        ``codes``(고유 코드)·``code_idx``·``date``·:data:`DAILY_COLUMNS` 배열.
+    """
     sql = (
         f"SELECT code, date, {', '.join(DAILY_COLUMNS)} FROM {table} "
         f"WHERE date >= {sql_literal(lo)} AND date <= {sql_literal(hi)} ORDER BY code, date"
@@ -180,11 +218,14 @@ def load_daily_bars(
     다시 받는다 — 수정주가 재계산이 새 날짜를 붙여도 올해 한 해만 다시 읽는다.
 
     Args:
+        start: 범위 첫날(포함).
+        end: 범위 끝날(포함).
         adjusted: ``daily_bars_adjusted``(기본 — 분할 반영) 또는 ``daily_bars``.
             **``False`` 도 원 종가가 아니다** — ``daily_bars`` 에는 이후 액면분할·병합이 소급 반영돼
             있다(005930 2017-03-31 41,200 vs 실제 2,060,000). 시총·가격제한·호가처럼 그 시점 원
             가격이 필요하면 ``daily_bars_raw``·``supply_demand.close`` 또는 :func:`base_price`.
         codes: 이 종목만(캐시는 연도 전체로 만들고 잘라낸다).
+        conn: DB 연결. 없으면 :func:`~.db.connect` 로 열고 닫는다.
         store: ``None`` → 기본 캐시, ``False`` → 캐시 안 씀.
         session: ``"all"``(기본 — 테이블 그대로) 또는 ``"regular"``. ``"regular"`` 이면
             :data:`AFTERMARKET_START` 이후 행의 고가·저가·종가·거래량·거래대금을 분봉
@@ -210,6 +251,14 @@ def load_daily_bars(
     - ETF·ETN(주식 마스터·폐지 목록에 없는 코드, :func:`_equity_codes`)은 애프터마켓 대상이 아니라
       테이블 값 그대로 둘 다 ``True``.
     - 이전 행: 둘 다 ``True``.
+
+    Returns:
+        ``code``·``date``·:data:`DAILY_COLUMNS` 긴 프레임(``"regular"`` 면
+        :data:`REGULAR_FLAGS` 열 추가).
+
+    Raises:
+        TypeError: ``codes`` 가 문자열 하나일 때.
+        ValueError: ``session`` 이 잘못됐거나 ``start`` 가 ``end`` 보다 늦을 때.
     """
     if isinstance(codes, str):
         raise TypeError("codes must be a sequence of codes, not a str (wrap it: [code])")
@@ -229,6 +278,14 @@ def load_daily_bars(
     want = ["code_idx", "date", *DAILY_COLUMNS]
 
     def run(c: Any) -> list[dict[str, Any]]:
+        """연도마다 지문을 확인하고 캐시(또는 DB)에서 열 배열을 읽는다.
+
+        Args:
+            c: DB 연결.
+
+        Returns:
+            연도 순 열 배열 묶음 목록.
+        """
         out = []
         for y in range(a.year, b.year + 1):
             lo, hi = max(a, date(y, 1, 1)), min(b, date(y, 12, 31))
@@ -301,6 +358,13 @@ def base_from_change(close: Any, flu_rt: Any) -> NDArray[np.float64]:
 
     한계: 호가단위/가격이 1bp 미만인 종목(10만 원대 ETF·ETN 5원 호가, 개편 전 KOSDAQ 100만 원대
     100원 호가)은 한 틱 어긋날 수 있다.
+
+    Args:
+        close: 수급 표 종가(스칼라 또는 배열, 부호 무시).
+        flu_rt: 등락률 % × 100(``close`` 와 브로드캐스트).
+
+    Returns:
+        기준가 배열(재현 못 한 칸은 NaN).
     """
     c, r = np.broadcast_arrays(
         np.abs(np.asarray(close, dtype=np.float64)), np.asarray(flu_rt, dtype=np.float64)
@@ -324,6 +388,13 @@ def _round_tick(price: Any, etf: Any = False) -> NDArray[np.float64]:
     """가격을 그 가격대 호가단위로 반올림(현행 표 — :data:`_TICK_REFORM` 이후 날짜에만 쓴다).
 
     ``etf`` 행은 ETF·ETN 표. 0 이하·NaN 은 NaN.
+
+    Args:
+        price: 가격(스칼라 또는 배열).
+        etf: ETF·ETN 여부(``price`` 와 브로드캐스트).
+
+    Returns:
+        호가단위로 반올림한 가격 배열.
     """
     p = np.asarray(price, dtype=np.float64)
     t = np.where(
@@ -339,6 +410,13 @@ def _equity_codes(conn: Any, codes: Sequence[str]) -> set[str]:
     (2026-10 실측: 2024~ ``daily_bars`` 코드 중 세 표 어디에도 없는 것은 069500·229200·278530
     뿐). 새로 상장해 아직 ``stocks`` 에 없는 주식도 ETF 로 잘못 분류된다(그날 일봉 통합 종가를
     쓰게 된다).
+
+    Args:
+        conn: DB 연결.
+        codes: 확인할 종목코드들.
+
+    Returns:
+        주식(애프터마켓 대상)으로 본 코드 집합.
     """
     sel = sorted(set(map(str, codes)))
     if not sel:
@@ -355,6 +433,14 @@ def _ca_events(
 
     계수 = ``1 + upd_rt/100`` — 그 날짜 **이전** 가격에 곱하면 새 기준이 된다(quant-airflow
     ``docs/schema.md``). 같은 날 여러 행은 곱한다.
+
+    Args:
+        conn: DB 연결.
+        codes: 이 종목만(``None`` 이면 전 종목, 빈 목록이면 빈 결과).
+        after: 이날 **뒤** 사건만 본다.
+
+    Returns:
+        종목코드 → (``datetime64[D]`` 날짜 배열, 계수 배열).
     """
     if codes is not None and not len(codes):
         return {}
@@ -386,6 +472,15 @@ def _snap_retro(
     후보 = 1(소급 없음)과, 그날 **뒤** 사건 계수를 앞에서부터 누적 곱한 값들(그 사이 어느 때에
     재수집됐는지 모르므로). 로그 거리가 가장 가까운 후보가 :data:`_SCALE_TOL` 안이면 그 후보, 아니면
     NaN(설명 안 되는 어긋남 — 첫 봉 빠짐 같은 잡음이라 그 원천을 버린다).
+
+    Args:
+        obs: 관측 배율 배열.
+        codes: 행별 종목코드(``obs`` 와 같은 길이).
+        days: 행별 날짜.
+        events: :func:`_ca_events` 결과.
+
+    Returns:
+        행별로 맞춘 배율(못 맞추면 NaN).
     """
     o = np.asarray(obs, dtype=np.float64)
     out = np.full(len(o), np.nan)
@@ -417,6 +512,14 @@ def _unscale(value: Any, scale: Any, etf: Any) -> NDArray[np.float64]:
     쓴다(아니면 NaN). 저가주(1원 호가) × 0.8 처럼 소급 값의 원 단위 반올림이 원 호가보다 거칠면
     한 틱 어긋날 수 있어서다(009730 2026-09-23: 1604 / 0.8173 → 1962·1963 둘 다 1604). 계수의
     소수 둘째 자리 반올림 오차(``upd_rt``)는 상대 1e-4 까지 봐준다.
+
+    Args:
+        value: 소급 배율이 곱해진 값 배열.
+        scale: 행별 배율(NaN 이면 결과도 NaN).
+        etf: 행별 ETF·ETN 여부.
+
+    Returns:
+        되돌린 원 가격 배열(역산이 유일하지 않으면 NaN).
     """
     x = np.asarray(value, dtype=np.float64)
     s = np.broadcast_to(np.asarray(scale, dtype=np.float64), x.shape)
@@ -433,6 +536,14 @@ def _unscale(value: Any, scale: Any, etf: Any) -> NDArray[np.float64]:
         slack = 0.5 + 1e-4 * np.abs(xs) + 1e-9
 
         def fits(p: NDArray[np.float64]) -> NDArray[np.bool_]:
+            """``p × scale`` 이 원 단위 반올림으로 ``value`` 를 재현하는가.
+
+            Args:
+                p: 후보 원 가격 배열.
+
+            Returns:
+                행별 재현 여부.
+            """
             return np.abs(p * ss - xs) <= slack
 
         good = fits(v) & ~fits(v - tick) & ~fits(v + tick)
@@ -441,6 +552,14 @@ def _unscale(value: Any, scale: Any, etf: Any) -> NDArray[np.float64]:
 
 
 def _midnight(d: date) -> datetime:
+    """그날 자정(tz 없음).
+
+    Args:
+        d: 날짜.
+
+    Returns:
+        ``d`` 00:00:00 의 ``datetime``.
+    """
     return datetime(d.year, d.month, d.day)
 
 
@@ -451,6 +570,13 @@ def _prev_session(conn: Any, day: date) -> date | None:
     한 표만 보면 그 표 적재가 실패한 날 이틀 전이 "전 거래일"로 나간다. 세 표가 엇갈리면(어느 표에
     그날이 없으면) ``RuntimeWarning`` — 그 표에서 오는 원천은 그날 쓰지 못한다. 세 표 모두 늦으면
     알아챌 수 없다(달력은 관측된 날뿐이다 — :mod:`krx_quant_core.market.calendar`).
+
+    Args:
+        conn: DB 연결.
+        day: 기준일.
+
+    Returns:
+        직전 거래일(세 표 어디에도 없으면 ``None``).
     """
     lo = day - timedelta(days=_PREV_LOOKBACK_DAYS)
     lit, lo_lit = sql_literal(day), sql_literal(lo)
@@ -495,6 +621,16 @@ _SESSION_COLUMNS = ("code", "open", "high", "low", "close", "volume", "trade_val
 
 
 def _session_day(conn: Any, day: date, codes: Sequence[str] | None) -> pd.DataFrame:
+    """``day`` 하루 분봉 정규장 집계(:data:`_SESSION_SQL`)를 DB 에서 받는다.
+
+    Args:
+        conn: DB 연결.
+        day: 집계할 날.
+        codes: 이 종목만(``None`` 이면 전 종목).
+
+    Returns:
+        ``code``·``date``·OHLC·``volume``·``trade_value``(원)·``last_ts`` 프레임.
+    """
     lo = datetime.combine(day, REGULAR_FIRST_BAR)
     hi = datetime.combine(day, REGULAR_LAST_BAR)
     span = "{t}.ts >= " + sql_literal(lo) + " AND {t}.ts <= " + sql_literal(hi)
@@ -516,7 +652,16 @@ def _session_day(conn: Any, day: date, codes: Sequence[str] | None) -> pd.DataFr
 def _session_days(conn: Any, a: date, b: date) -> list[date]:
     """``[a, b]`` 에서 분봉을 물을 날 — ``daily_bars`` ∪ ``supply_demand`` 에 있는 날(휴장일은
     빠진다)과, 두 표의 마지막 날 뒤 평일(두 표 적재가 늦어도 분봉이 있는 최근 날을 빠뜨리지
-    않게)."""
+    않게).
+
+    Args:
+        conn: DB 연결.
+        a: 범위 첫날(포함).
+        b: 범위 끝날(포함).
+
+    Returns:
+        날짜순 목록.
+    """
     span = f"date >= {sql_literal(a)} AND date <= {sql_literal(b)}"
     sql = (
         f"SELECT DISTINCT date FROM daily_bars WHERE {span} "
@@ -552,6 +697,19 @@ def regular_session_bars(
     220100 ~09-16 × 0.8333 = 09-17 권리락; 2025-08~2026-10 종목-일 6.5%). 원 가격이 필요하면
     ``daily_bars_raw`` 시가와 대조하거나, 그 대조를 하는 :func:`base_price`·:func:`load_daily_bars`
     ``session="regular"`` 를 쓴다.
+
+    Args:
+        start: 범위 첫날(포함).
+        end: 범위 끝날(포함).
+        codes: 이 종목만(``None`` 이면 전 종목, 빈 목록이면 빈 결과).
+        conn: DB 연결. 없으면 :func:`~.db.connect` 로 열고 닫는다.
+
+    Returns:
+        ``code``·``date``·:data:`DAILY_COLUMNS`·``last_ts`` 프레임.
+
+    Raises:
+        TypeError: ``codes`` 가 문자열 하나일 때.
+        ValueError: ``start`` 가 ``end`` 보다 늦을 때.
     """
     if isinstance(codes, str):
         raise TypeError("codes must be a sequence of codes, not a str (wrap it: [code])")
@@ -561,6 +719,14 @@ def regular_session_bars(
     sel = sorted(set(codes)) if codes is not None else None
 
     def run(c: Any) -> list[pd.DataFrame]:
+        """거래일마다 :func:`_session_day` 를 부른다.
+
+        Args:
+            c: DB 연결.
+
+        Returns:
+            날짜순 하루 집계 프레임 목록.
+        """
         return [_session_day(c, d, sel) for d in _session_days(c, a, b)]
 
     frames: list[pd.DataFrame] = [] if sel == [] else _with_conn(conn, run)
@@ -579,7 +745,18 @@ def regular_session_bars(
 def _rows_on(
     conn: Any, table: str, day: date, cols: Sequence[str], codes: Sequence[str] | None
 ) -> pd.DataFrame:
-    """``table`` 의 ``day`` 하루 ``code``·``cols``(모두 NOT NULL). ``table`` 은 이 모듈 상수만."""
+    """``table`` 의 ``day`` 하루 ``code``·``cols``(모두 NOT NULL). ``table`` 은 이 모듈 상수만.
+
+    Args:
+        conn: DB 연결.
+        table: 테이블 이름(이 모듈 상수만).
+        day: 읽을 날.
+        cols: 읽을 값 열(float 로 받는다).
+        codes: 이 종목만(``None`` 이면 전 종목).
+
+    Returns:
+        ``code``·``cols`` 프레임(코드순).
+    """
     where = f"date = {sql_literal(day)}" + "".join(f" AND {c} IS NOT NULL" for c in cols)
     if codes is not None:
         where += f" AND code IN {code_list(codes)}"
@@ -589,6 +766,15 @@ def _rows_on(
 
 
 def _scalar_day(conn: Any, sql: str) -> date | None:
+    """날짜 하나를 내는 쿼리를 실행한다.
+
+    Args:
+        conn: DB 연결.
+        sql: 값 하나(날짜·시각)를 내는 ``SELECT`` 문.
+
+    Returns:
+        그 값의 날짜(행이나 값이 없으면 ``None``).
+    """
     cur = conn.cursor()
     try:
         cur.execute(sql)
@@ -637,6 +823,19 @@ def base_price(
     전 거래일은 :func:`_prev_session`(일봉·수급표·분봉 중 가장 늦은 날, 엇갈리면 경고). ``codes`` 를
     주면 그 순서대로 행을 내고 못 찾은 종목은 ``base`` NaN·``src`` None, ``None`` 이면 찾은
     종목만(코드순).
+
+    Args:
+        day: 기준가를 구할 거래일.
+        codes: 이 종목만, 이 순서로(``None`` 이면 찾은 종목 전부).
+        conn: DB 연결. 없으면 :func:`~.db.connect` 로 열고 닫는다.
+        sources: 쓸 원천(:data:`BASE_CLOSE_FROM` 의 부분집합).
+
+    Returns:
+        ``code``·``base``·``src``·``prev_date``·``adj`` 프레임.
+
+    Raises:
+        TypeError: ``codes`` 가 문자열 하나일 때.
+        ValueError: ``sources`` 에 모르는 원천이 있을 때.
     """
     if isinstance(codes, str):
         raise TypeError("codes must be a sequence of codes, not a str (wrap it: [code])")
@@ -648,10 +847,29 @@ def base_price(
     sel = sorted(set(codes)) if codes is not None else None
 
     def part(code: Any, base: Any, src: str, adj: Any = 1.0) -> pd.DataFrame:
+        """원천 하나의 결과 조각.
+
+        Args:
+            code: 종목코드 열.
+            base: 기준가 열.
+            src: 원천 이름.
+            adj: 조정 계수(스칼라 또는 열).
+
+        Returns:
+            ``code``·``src``·``base``·``adj`` 프레임.
+        """
         return pd.DataFrame({"code": np.asarray(code, dtype=object), "src": src,
                              "base": np.asarray(base, np.float64), "adj": adj})  # fmt: skip
 
     def run(c: Any) -> tuple[date | None, list[pd.DataFrame]]:
+        """원천 우선순위대로 기준가 조각을 모은다.
+
+        Args:
+            c: DB 연결.
+
+        Returns:
+            (직전 거래일 또는 ``None``, 우선순위 순 조각 목록).
+        """
         if sel == []:
             return None, []
         prev = _prev_session(c, d)
@@ -740,6 +958,16 @@ def _restore_close(
     못 하면 NaN. 다음 거래일이 기준가 재산정일(``corporate_actions`` 사건)이면 항등식이 조정
     기준가라 쓰지 않는다. 복원값 / 행 종가(같은 날 정규장 종가 / 통합 종가)가 하루 가격제한
     폭으로 가능한 범위 ``[(1-0.3)/(1+0.3), (1+0.3)/(1-0.3)]`` 밖이어도(빠진 사건) 쓰지 않는다.
+
+    Args:
+        conn: DB 연결.
+        codes: 행별 종목코드.
+        days: 행별 날짜.
+        closes: 행별 테이블 종가.
+        end: 요청 범위 끝날(다음 거래일 수급을 찾는 범위의 기준).
+
+    Returns:
+        행별 복원 종가(못 하면 NaN).
     """
     out = np.full(len(codes), np.nan)
     lo = pd.Timestamp(days.min()).date()
@@ -788,7 +1016,19 @@ def _restore_close(
 def _to_regular(
     conn: Any, out: pd.DataFrame, a: date, b: date, restrict: bool, raw_table: bool
 ) -> pd.DataFrame:
-    """:func:`load_daily_bars` ``session="regular"`` 의 보정(규칙은 그 독스트링)."""
+    """:func:`load_daily_bars` ``session="regular"`` 의 보정(규칙은 그 독스트링).
+
+    Args:
+        conn: DB 연결.
+        out: :func:`load_daily_bars` 의 긴 프레임(값 열을 제자리에서 바꾼다).
+        a: 범위 첫날.
+        b: 범위 끝날.
+        restrict: 종목을 골라 읽었는지(분봉·원주가 쿼리도 그 종목만).
+        raw_table: ``daily_bars``(원 단위 정수 테이블)인지.
+
+    Returns:
+        보정한 ``out``(:data:`REGULAR_FLAGS` 열 추가).
+    """
     n = len(out)
     regular_ok = np.ones(n, dtype=bool)
     close_ok = np.ones(n, dtype=bool)
@@ -861,18 +1101,42 @@ def _to_regular(
 
 @dataclass(frozen=True)
 class DailyPanel:
-    """``values[field]`` 은 ``(len(codes), len(dates))`` — **code × date**. 없는 칸 nan."""
+    """``values[field]`` 은 ``(len(codes), len(dates))`` — **code × date**. 없는 칸 nan.
+
+    Attributes:
+        codes: 행 종목코드(정렬, ``<U6``).
+        dates: 열 날짜.
+        values: 필드 이름 → code × date 배열.
+    """
 
     codes: NDArray[np.str_]
     dates: pd.DatetimeIndex
     values: dict[str, NDArray[np.floating]]
 
     def array(self, field: str) -> NDArray[np.floating]:
-        """code × date 배열(``backtest.crosssectional`` 입력 방향)."""
+        """code × date 배열(``backtest.crosssectional`` 입력 방향).
+
+        Args:
+            field: 필드 이름.
+
+        Returns:
+            ``values[field]`` 그대로(복사 없음).
+        """
         return self.values[field]
 
     def frame(self, field: str, *, orient: Literal["date_x_code", "code_x_date"]) -> pd.DataFrame:
-        """DataFrame — 방향을 반드시 적는다. ``date_x_code`` 는 행이 날짜(시계열 관례)."""
+        """DataFrame — 방향을 반드시 적는다. ``date_x_code`` 는 행이 날짜(시계열 관례).
+
+        Args:
+            field: 필드 이름.
+            orient: ``"date_x_code"`` 또는 ``"code_x_date"``.
+
+        Returns:
+            ``orient`` 방향의 DataFrame.
+
+        Raises:
+            ValueError: ``orient`` 가 둘 중 하나가 아닐 때.
+        """
         a = self.values[field]
         codes = pd.Index(self.codes.astype(str), name="code")
         if orient == "code_x_date":
@@ -883,6 +1147,7 @@ class DailyPanel:
 
     @property
     def nbytes(self) -> int:
+        """값 배열 바이트 합."""
         return int(sum(v.nbytes for v in self.values.values()))
 
 
@@ -899,6 +1164,18 @@ def daily_panel(
     (키움 종가 부호 관례 —
     :func:`krx_quant_core.backtest.panels.panel_pivot` 과 같다). ``dtype=np.float32`` 로 메모리를
     반으로 줄일 수 있다(정수 가격은 1,677만 원까지 정확).
+
+    Args:
+        bars: ``code``·``date``·값 열을 가진 긴 프레임.
+        fields: 패널로 만들 값 열.
+        dtype: 패널 배열 자료형.
+        abs_prices: 가격·거래대금에 ``abs`` 를 씌울지 여부.
+
+    Returns:
+        code × date 패널.
+
+    Raises:
+        ValueError: ``code`` 에 결측이 있을 때.
     """
     if isinstance(bars["code"].dtype, pd.CategoricalDtype):
         codes_all = np.asarray(bars["code"].cat.categories, dtype="<U6")
@@ -939,6 +1216,14 @@ _STALE_TTL = 600.0
 
 
 def _previous_weekday(d: date) -> date:
+    """``d`` 직전 평일(휴장일은 따지지 않는다).
+
+    Args:
+        d: 기준일.
+
+    Returns:
+        ``d`` 보다 앞선 가장 가까운 월~금.
+    """
     p = d - timedelta(days=1)
     while p.weekday() >= 5:
         p -= timedelta(days=1)
@@ -959,6 +1244,15 @@ def trading_calendar(
     실패해 다음 날 10:05 재시도를 기다리는 중이거나, 직전 평일이 휴장일) 디스크에 캐시하지 않고 10분
     뒤 다시 묻는다 — 하루 종일 하루 늦은 달력을 쓰는 사고를 막는다
     (휴장 다음 날엔 10분마다 0.7s 쿼리).
+
+    Args:
+        start: 달력 첫날.
+        conn: DB 연결. 없으면 :func:`~.db.connect` 로 열고 닫는다.
+        store: ``None`` → 기본 캐시, ``False`` → 캐시 안 씀, 또는 직접 준 store.
+        today: 테스트용 "오늘"(KST, 기본 실제 오늘).
+
+    Returns:
+        관측된 거래일 달력.
     """
     s = _as_day(start)
     t = today or _today_kst()
@@ -979,6 +1273,14 @@ def trading_calendar(
     else:
 
         def run(c: Any) -> NDArray[Any]:
+            """``daily_bars`` 의 ``start`` 이후 날짜를 읽는다.
+
+            Args:
+                c: DB 연결.
+
+            Returns:
+                날짜순 ``datetime64[D]`` 배열.
+            """
             sql = f"SELECT DISTINCT date FROM daily_bars WHERE date >= {sql_literal(s)} ORDER BY 1"
             df = fetch_frame(c, sql, ("date",), timestamps=("date",))
             return df["date"].to_numpy("datetime64[D]")

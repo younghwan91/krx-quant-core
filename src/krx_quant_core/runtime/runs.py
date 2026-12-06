@@ -49,7 +49,18 @@ __all__ = ["DataSpec", "Run", "RunRefused", "read_runs", "start_run"]
 
 @dataclass(frozen=True)
 class DataSpec:
-    """이 실행이 읽는 데이터 구간(ISO 날짜, 양끝 포함)과 용도 표시."""
+    """이 실행이 읽는 데이터 구간(ISO 날짜, 양끝 포함)과 용도 표시.
+
+    Attributes:
+        start: 구간 시작일(ISO).
+        end: 구간 끝일(ISO).
+        split: 용도 표시(``"train"`` 등).
+
+    Args:
+        start: 구간 시작일(ISO).
+        end: 구간 끝일(ISO).
+        split: 용도 표시.
+    """
 
     start: str
     end: str
@@ -58,6 +69,22 @@ class DataSpec:
 
 @dataclass
 class Run:
+    """진행 중인 실행 하나(:func:`start_run` 이 준다).
+
+    Attributes:
+        label: 실행 label.
+        run_id: 실행 id(uuid 앞 12자).
+        dir: label 의 실행 기록 폴더.
+        n_trials: 이 실행을 포함한 시행 원장의 distinct config 수.
+
+    Args:
+        label: 실행 label.
+        run_id: 실행 id.
+        dir: label 의 실행 기록 폴더.
+        n_trials: 시행 원장의 distinct config 수.
+        _result: 결과 지표 누적 dict(내부용).
+    """
+
     label: str
     run_id: str
     dir: Path
@@ -65,11 +92,20 @@ class Run:
     _result: dict[str, Any] = field(default_factory=dict)
 
     def log_result(self, result: dict[str, Any]) -> None:
-        """결과 지표를 기록에 붙인다(여러 번 부르면 합쳐진다). 종료 행에 쓰인다."""
+        """결과 지표를 기록에 붙인다(여러 번 부르면 합쳐진다). 종료 행에 쓰인다.
+
+        Args:
+            result: 덧붙일 결과 지표.
+        """
         self._result.update(result)
 
 
 def _versions() -> dict[str, str]:
+    """파이썬·주요 패키지 판(설치된 것만).
+
+    Returns:
+        이름 → 버전 문자열.
+    """
     out = {"python": platform.python_version()}
     for dist in ("krx-quant-core", "numpy", "pandas", "numba"):
         try:
@@ -80,10 +116,24 @@ def _versions() -> dict[str, str]:
 
 
 def _jsonable(obj: Any) -> Any:
+    """JSON 왕복으로 기록에 쓸 모양을 만든다(못 쓰는 값은 ``str``).
+
+    Args:
+        obj: 기록할 값.
+
+    Returns:
+        JSON 기본형으로만 된 값.
+    """
     return json.loads(json.dumps(obj, default=str, ensure_ascii=False))
 
 
 def _append(path: Path, row: RunStartRow | RunEndRow) -> None:
+    """``RUNS.jsonl`` 에 한 줄 덧붙이고 색인에도 반영한다(색인 실패는 무시).
+
+    Args:
+        path: ``RUNS.jsonl`` 경로.
+        row: 기록할 행.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
@@ -107,6 +157,22 @@ def start_run(
     ``trials_dir`` 는 시행 원장 폴더(기본 ``research/runs``). 이미 다른 곳(예 swing-it
     ``research/logs``)에 원장을 쌓아 온 레포는 그 경로를 넘겨야 DSR 의 N 이 이어진다.
     상대경로는 ``repo_root`` 기준.
+
+    Args:
+        label: 실행 label.
+        config: 이 실행의 config(원장 지문에 쓴다).
+        repo_root: 레포 루트.
+        data: 읽을 데이터 구간(주면 OOS 잠금을 검사한다).
+        seed: 기록에 남길 시드.
+        final: 사전등록된 최종 평가인지.
+        allow_dirty: 작업 트리가 더러워도 실행을 허용할지.
+        trials_dir: 시행 원장 폴더.
+
+    Yields:
+        진행 중인 :class:`Run`.
+
+    Raises:
+        RunRefused: simnode 가 아니거나, git 을 못 읽거나, 커밋 안 된 변경이 있을 때.
     """
     repo_root = Path(repo_root)
     d = label_dir(repo_root, label)
@@ -176,7 +242,15 @@ def start_run(
 
 
 def read_runs(label: str, *, repo_root: Path | str) -> list[RunRecord]:
-    """``start``·``end`` 행을 ``run_id`` 로 합친 실행 목록(시작 순, 끝 없으면 status None)."""
+    """``start``·``end`` 행을 ``run_id`` 로 합친 실행 목록(시작 순, 끝 없으면 status None).
+
+    Args:
+        label: 실행 label.
+        repo_root: 레포 루트.
+
+    Returns:
+        실행마다 합친 기록 dict 목록.
+    """
     path = label_dir(repo_root, label) / "RUNS.jsonl"
     if not path.exists():
         return []

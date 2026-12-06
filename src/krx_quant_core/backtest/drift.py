@@ -35,6 +35,17 @@ def intraday_overnight(
 
     ``prev_close`` 열이 없으면 ``code`` 별로 날짜순 ``close.shift(1)`` 을 만든다(종목 첫 행 NaN).
     시가·전일 종가가 0 이하이거나 NaN 인 행은 NaN. 원본 프레임은 건드리지 않는다.
+
+    Args:
+        frame: 일봉 프레임.
+        open_col: 시가 열 이름.
+        close_col: 종가 열 이름.
+        prev_close_col: 전일 종가 열 이름. 없으면 만든다.
+        code_col: 종목 코드 열 이름.
+        date_col: 날짜 열 이름.
+
+    Returns:
+        ``frame`` 사본에 세 bp 열을 붙인 프레임.
     """
     out = frame.copy()
     if prev_close_col not in out.columns:
@@ -59,6 +70,18 @@ def intraday_overnight(
 
 
 def _one(group: pd.DataFrame, value: str, date_col: str, hac_lag: int) -> dict[str, float]:
+    """한 그룹의 드리프트 요약 지표를 계산한다.
+
+    Args:
+        group: 요약할 행 묶음.
+        value: 요약할 열 이름.
+        date_col: 날짜 열 이름.
+        hac_lag: Newey-West 지연 상한.
+
+    Returns:
+        ``mean_bp``·``median_bp``·``n``·``n_days``·``n_months``·
+        ``neg_month_share``·``t_hac`` 사전.
+    """
     x = group[value].astype(float)
     ok = x.notna()
     x = x[ok]
@@ -95,6 +118,16 @@ def drift_summary(
     ``by`` 를 주면 그 열(들)별 한 행, 없으면 전체 한 행(``index=["all"]``). "음수 월 비율"은
     달마다 평균을 내어 음수인 달의 비율이다 — 121개월 중 120개월 같은 표현이 그대로 나온다.
     t 는 날짜별 평균열(종목 간 공통 변동을 한 관측으로 접은 것)에 Newey-West(``hac_lag``)다.
+
+    Args:
+        frame: ``value``·``date_col`` 열을 가진 프레임.
+        value: 요약할 열 이름.
+        by: 그룹 열(들). None 이면 전체 한 행.
+        date_col: 날짜 열 이름.
+        hac_lag: Newey-West 지연 상한.
+
+    Returns:
+        그룹마다 한 행인 요약 프레임.
     """
     if by is None:
         return pd.DataFrame([_one(frame, value, date_col, hac_lag)], index=pd.Index(["all"]))
@@ -122,6 +155,20 @@ def rank_buckets(
 
     ``value`` 는 **전일** 정보(예: 전일 거래대금)여야 한다 — 당일 값이면 look-ahead 다. 그 책임은
     호출부에 있고 여기선 열 이름을 받을 뿐이다. 값이 NaN 인 행은 NaN 버킷.
+
+    Args:
+        frame: ``value``·``date_col`` 열을 가진 프레임.
+        value: 순위를 매길 열 이름(전일 정보).
+        date_col: 날짜 열 이름.
+        n: 버킷 수.
+        labels: 버킷 라벨. 주면 길이가 ``n`` 이어야 한다.
+        ascending: True 면 0 이 가장 작은 쪽.
+
+    Returns:
+        ``frame`` 인덱스의 버킷 시리즈(float, 또는 ``labels`` 값).
+
+    Raises:
+        ValueError: ``labels`` 길이가 ``n`` 과 다를 때.
     """
     if frame.empty:
         b = pd.Series(dtype=float, index=frame.index, name=value)

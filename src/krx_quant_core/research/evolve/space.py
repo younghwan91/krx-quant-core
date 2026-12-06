@@ -36,7 +36,22 @@ OFF_ZONE = 0.02
 @dataclass(frozen=True)
 class Real:
     """연속 유전자. ``off`` = 끔 끝("lo"/"hi"/None). ``optional`` = 덮어쓰기에 이름이 있을 때만
-    켜짐."""
+    켜짐.
+
+    Attributes:
+        name: 유전자 이름.
+        lo: 하한.
+        hi: 상한(> ``lo``).
+        off: 끔 끝(``"lo"``·``"hi"``·``None``).
+        optional: 덮어쓰기에 이름이 있을 때만 켜지는지.
+
+    Args:
+        name: 유전자 이름.
+        lo: 하한.
+        hi: 상한(> ``lo``).
+        off: 끔 끝(``"lo"``·``"hi"``·``None``).
+        optional: 덮어쓰기에 이름이 있을 때만 켜지는지.
+    """
 
     name: str
     lo: float
@@ -45,6 +60,11 @@ class Real:
     optional: bool = False
 
     def __post_init__(self) -> None:
+        """인자를 검사한다.
+
+        Raises:
+            ValueError: ``off`` 가 허용값이 아니거나 ``hi`` ≤ ``lo`` 일 때.
+        """
         if self.off not in (None, "lo", "hi"):
             raise ValueError(f"{self.name}: off 는 None/'lo'/'hi'")
         if not self.hi > self.lo:
@@ -53,7 +73,20 @@ class Real:
 
 @dataclass(frozen=True)
 class Choice:
-    """범주형(명목) 유전자 — 최적화기에는 수준마다 연속 로짓 하나."""
+    """범주형(명목) 유전자 — 최적화기에는 수준마다 연속 로짓 하나.
+
+    Attributes:
+        name: 유전자 이름.
+        levels: 수준 값(``None`` = 끔 수준).
+        optional: 덮어쓰기에 이름이 있을 때만 켜지는지.
+        extra: 어휘에만 더할 값(수준 밖 값의 코드용).
+
+    Args:
+        name: 유전자 이름.
+        levels: 수준 값(튜플로 바꿔 둔다).
+        optional: 덮어쓰기에 이름이 있을 때만 켜지는지.
+        extra: 어휘에만 더할 값(튜플로 바꿔 둔다).
+    """
 
     name: str
     levels: tuple
@@ -61,6 +94,11 @@ class Choice:
     extra: tuple = field(default=())
 
     def __post_init__(self) -> None:
+        """수준·extra 를 튜플로 고정하고 검사한다.
+
+        Raises:
+            ValueError: 수준이 하나도 없을 때.
+        """
         object.__setattr__(self, "levels", tuple(self.levels))
         object.__setattr__(self, "extra", tuple(self.extra))
         if len(self.levels) < 1:
@@ -69,7 +107,20 @@ class Choice:
 
 @dataclass(frozen=True)
 class Ordinal:
-    """순서형(이산) 유전자 — 최적화기에는 정수 축 하나(수준 ≥ 2, 한 수준은 덮어쓰기에서 복제)."""
+    """순서형(이산) 유전자 — 최적화기에는 정수 축 하나(수준 ≥ 2, 한 수준은 덮어쓰기에서 복제).
+
+    Attributes:
+        name: 유전자 이름.
+        levels: 순서대로의 수준 값(2개 이상).
+        optional: 덮어쓰기에 이름이 있을 때만 켜지는지.
+        extra: 어휘에만 더할 값(수준 밖 값의 코드용).
+
+    Args:
+        name: 유전자 이름.
+        levels: 순서대로의 수준 값(튜플로 바꿔 둔다).
+        optional: 덮어쓰기에 이름이 있을 때만 켜지는지.
+        extra: 어휘에만 더할 값(튜플로 바꿔 둔다).
+    """
 
     name: str
     levels: tuple
@@ -77,6 +128,11 @@ class Ordinal:
     extra: tuple = field(default=())
 
     def __post_init__(self) -> None:
+        """수준·extra 를 튜플로 고정하고 검사한다.
+
+        Raises:
+            ValueError: 수준이 2개 미만일 때.
+        """
         object.__setattr__(self, "levels", tuple(self.levels))
         object.__setattr__(self, "extra", tuple(self.extra))
         if len(self.levels) < 2:
@@ -87,7 +143,15 @@ Gene = Real | Choice | Ordinal
 
 
 def _same(a: Any, b: Any) -> bool:
-    """수준 값 동치 — 파이썬 ``==`` (1 == 1.0, inf == inf). NaN 은 NaN 끼리 같다고 본다."""
+    """수준 값 동치 — 파이썬 ``==`` (1 == 1.0, inf == inf). NaN 은 NaN 끼리 같다고 본다.
+
+    Args:
+        a: 비교할 값.
+        b: 비교할 값.
+
+    Returns:
+        같으면 ``True``(비교할 수 없으면 ``False``).
+    """
     if a is None or b is None:
         return a is None and b is None
     try:
@@ -99,7 +163,15 @@ def _same(a: Any, b: Any) -> bool:
 
 
 def _vocab(levels: tuple, extra: tuple) -> tuple[tuple, np.ndarray]:
-    """(어휘, 수준 번호 → 코드). ``None`` → −1, 같은 값은 첫 코드."""
+    """(어휘, 수준 번호 → 코드). ``None`` → −1, 같은 값은 첫 코드.
+
+    Args:
+        levels: 수준 값.
+        extra: 어휘에만 더할 값.
+
+    Returns:
+        ``(어휘 튜플, 수준 번호 → 코드 int64 배열)``.
+    """
     vocab: list = []
     codes = np.empty(len(levels), np.int64)
     for i, v in enumerate((*levels, *extra)):
@@ -116,11 +188,27 @@ def _vocab(levels: tuple, extra: tuple) -> tuple[tuple, np.ndarray]:
 
 
 def _lv(v: Any) -> Any:
+    """메뉴 수준 값 — 문자열 ``"inf"`` 를 ∞ 로 바꾼다.
+
+    Args:
+        v: 메뉴의 수준 값.
+
+    Returns:
+        ``"inf"`` 면 ``math.inf``, 아니면 그대로.
+    """
     return math.inf if v == "inf" else v
 
 
 def layout(n_cont: int, disc_sizes: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
-    """CMAwM 배치의 (경계, 계단): 연속·로짓 [0, 1](계단 0), 순서형 [0, k−1](계단 1)."""
+    """CMAwM 배치의 (경계, 계단): 연속·로짓 [0, 1](계단 0), 순서형 [0, k−1](계단 1).
+
+    Args:
+        n_cont: 연속 좌표(Real + 로짓) 수.
+        disc_sizes: 순서형 축마다의 수준 수.
+
+    Returns:
+        ``(경계 (dim, 2) 배열, 계단 (dim,) 배열)``.
+    """
     ks = [int(k) for k in disc_sizes]
     bounds = np.array([[0.0, 1.0]] * n_cont + [[0.0, float(k - 1)] for k in ks]).reshape(-1, 2)
     steps = np.array([0.0] * n_cont + [1.0] * len(ks))
@@ -132,6 +220,14 @@ _M2 = np.uint64(0x94D049BB133111EB)
 
 
 def _mix(h: np.ndarray) -> np.ndarray:
+    """64비트 섞기(splitmix64 끝단).
+
+    Args:
+        h: uint64 배열.
+
+    Returns:
+        섞은 uint64 배열.
+    """
     h = h ^ (h >> np.uint64(30))
     h = h * _M1
     h = h ^ (h >> np.uint64(27))
@@ -140,10 +236,43 @@ def _mix(h: np.ndarray) -> np.ndarray:
 
 
 class Space:
-    """켜진 유전자 목록 + 부호화. 불변 — :meth:`override` 는 새 Space 를 낸다."""
+    """켜진 유전자 목록 + 부호화. 불변 — :meth:`override` 는 새 Space 를 낸다.
+
+    Attributes:
+        all_genes: 선언한 유전자 전부(꺼진 optional 포함).
+        genes: 켜진 유전자(선언 순서).
+        off_zone: 끔 끝 구간 폭(정규화 좌표).
+        digits: Real 값 반올림 자릿수.
+        reals: 켜진 Real 유전자.
+        choices: 켜진 Choice 유전자.
+        ordinals: 켜진 Ordinal 유전자.
+        names: 켜진 유전자 이름(G 열 순서).
+        col: 이름 → G 열 번호.
+        n_logit: Choice 로짓 좌표 수.
+        n_cont: 연속 좌표 수(Real + 로짓).
+        disc_sizes: Ordinal 축마다의 수준 수.
+        dim: 배치 벡터 차원.
+
+    Args:
+        genes: 유전자 선언 목록(이름 중복 금지).
+        off_zone: 끔 끝 구간 폭(정규화 좌표).
+        digits: Real 값 반올림 자릿수.
+        active: 켤 optional 유전자 이름.
+    """
 
     def __init__(self, genes: Sequence[Gene], *, off_zone: float = OFF_ZONE, digits: int = 4,
-                 active: Iterable[str] | None = None):
+                 active: Iterable[str] | None = None) -> None:
+        """유전자를 배치 순서로 정리하고 어휘·부호화 표를 만든다.
+
+        Args:
+            genes: 유전자 선언 목록(이름 중복 금지).
+            off_zone: 끔 끝 구간 폭(정규화 좌표).
+            digits: Real 값 반올림 자릿수.
+            active: 켤 optional 유전자 이름.
+
+        Raises:
+            ValueError: 유전자 이름이 겹칠 때.
+        """
         names = [g.name for g in genes]
         if len(set(names)) != len(names):
             raise ValueError("유전자 이름 중복")
@@ -173,14 +302,40 @@ class Space:
 
     # --- 메타 ---
     def gene(self, name: str) -> Gene:
+        """켜진 유전자를 이름으로 찾는다.
+
+        Args:
+            name: 유전자 이름.
+
+        Returns:
+            그 유전자 선언.
+        """
         return self.genes[self.col[name]]
 
     def vocab(self, name: str) -> tuple:
-        """범주형·순서형 유전자의 어휘(코드 → 값). 코드 −1 = ``None``."""
+        """범주형·순서형 유전자의 어휘(코드 → 값). 코드 −1 = ``None``.
+
+        Args:
+            name: Choice·Ordinal 유전자 이름.
+
+        Returns:
+            어휘 튜플(인덱스 = 코드).
+        """
         return self._vocab[name]
 
     def code(self, name: str, value: Any) -> int:
-        """값 → 어휘 코드(``None`` → −1). 어휘에 없으면 ``KeyError`` — ``extra=`` 에 선언한다."""
+        """값 → 어휘 코드(``None`` → −1). 어휘에 없으면 ``KeyError`` — ``extra=`` 에 선언한다.
+
+        Args:
+            name: Choice·Ordinal 유전자 이름.
+            value: 수준 값.
+
+        Returns:
+            어휘 코드(``None`` 이면 −1).
+
+        Raises:
+            KeyError: 값이 어휘에 없을 때.
+        """
         if value is None:
             return -1
         for j, w in enumerate(self._vocab[name]):
@@ -190,17 +345,33 @@ class Space:
 
     def level_values(self, name: str) -> np.ndarray:
         """코드 → 숫자 값 표(코드 −1 은 마지막 칸 NaN 으로 ``arr[code]`` 가 되게). 숫자가 아니면
-        ``TypeError``."""
+        ``TypeError``.
+
+        Args:
+            name: Choice·Ordinal 유전자 이름.
+
+        Returns:
+            코드 → float 값 배열(끝 칸 NaN).
+        """
         vals = [float(v) for v in self._vocab[name]]
         return np.array([*vals, math.nan])
 
     @property
     def bounds(self) -> np.ndarray:
-        """CMAwM 경계(배치 순서): 연속·로짓 [0, 1], 순서형 [0, k−1]."""
+        """CMAwM 경계(배치 순서): 연속·로짓 [0, 1], 순서형 [0, k−1].
+
+        Returns:
+            ``(dim, 2)`` 경계 배열.
+        """
         return layout(self.n_cont, self.disc_sizes)[0]
 
     @property
     def steps(self) -> np.ndarray:
+        """CMAwM 계단(배치 순서): 연속·로짓 0, 순서형 1.
+
+        Returns:
+            ``(dim,)`` 계단 배열.
+        """
         return layout(self.n_cont, self.disc_sizes)[1]
 
     # --- 덮어쓰기 ---
@@ -210,7 +381,17 @@ class Space:
 
         ``"inf"`` → ∞, ``None`` → 끔 수준. 순서형 한 수준은 ``(v, v)`` 로 복제. ``optional``
         유전자는 이름이
-        있을 때만 켜진다(같은 종류 안 선언 순서). 모르는 이름·종류가 안 맞는 이름은 ``KeyError``."""
+        있을 때만 켜진다(같은 종류 안 선언 순서). 모르는 이름·종류가 안 맞는 이름은 ``KeyError``.
+
+        Args:
+            menu: ``{"nom", "disc", "cont"}`` 덮어쓰기 메뉴(``None`` 이면 빈 메뉴).
+
+        Returns:
+            덮어쓴 새 :class:`Space`.
+
+        Raises:
+            KeyError: 모르는 유전자이거나 종류가 맞지 않는 이름일 때.
+        """
         menu = menu or {}
         no, do, co = menu.get("nom", {}), menu.get("disc", {}), menu.get("cont", {})
         by = {g.name: g for g in self.all_genes}
@@ -235,7 +416,14 @@ class Space:
 
     # --- 부호화 ---
     def decode(self, X: np.ndarray) -> np.ndarray:
-        """``(n, dim)`` 배치 벡터 → ``(n, n_genes)`` 유전자 행렬(모듈 설명). 1차원이면 한 행."""
+        """``(n, dim)`` 배치 벡터 → ``(n, n_genes)`` 유전자 행렬(모듈 설명). 1차원이면 한 행.
+
+        Args:
+            X: 배치 벡터(1차원 또는 ``(n, dim)``).
+
+        Returns:
+            유전자 행렬(입력이 1차원이면 한 행).
+        """
         X = np.asarray(X, float)
         one = X.ndim == 1
         if one:
@@ -265,7 +453,14 @@ class Space:
 
     def keys(self, G: np.ndarray) -> np.ndarray:
         """행마다 int64 키 — −0 → 0, NaN 하나로. 같은 행 = 같은 키
-        (64비트 섞기, 충돌 확률 ~n²/2⁶⁵)."""
+        (64비트 섞기, 충돌 확률 ~n²/2⁶⁵).
+
+        Args:
+            G: 유전자 행렬(1차원이면 한 행).
+
+        Returns:
+            행마다의 int64 키 배열.
+        """
         G = np.atleast_2d(np.asarray(G, float))
         A = G + 0.0                                      # −0.0 → +0.0
         A[np.isnan(A)] = np.nan                          # NaN 비트 하나로
@@ -277,7 +472,14 @@ class Space:
         return h.view(np.int64)
 
     def to_dict(self, row: np.ndarray) -> dict:
-        """G 한 행 → {이름: 값} (끔·−1 = ``None``, Real 은 float — −0.0 보존)."""
+        """G 한 행 → {이름: 값} (끔·−1 = ``None``, Real 은 float — −0.0 보존).
+
+        Args:
+            row: 유전자 행렬의 한 행.
+
+        Returns:
+            유전자 이름 → 값.
+        """
         out: dict = {}
         for g in self.genes:
             v = float(row[self.col[g.name]])
@@ -289,7 +491,14 @@ class Space:
         return out
 
     def row(self, g: dict) -> np.ndarray:
-        """{이름: 값} → G 한 행(값이 어휘에 없으면 ``KeyError``, 빠진 이름은 ``None``)."""
+        """{이름: 값} → G 한 행(값이 어휘에 없으면 ``KeyError``, 빠진 이름은 ``None``).
+
+        Args:
+            g: 유전자 이름 → 값.
+
+        Returns:
+            유전자 행렬의 한 행.
+        """
         r = np.empty(len(self.genes))
         for gene in self.genes:
             v = g.get(gene.name)
@@ -301,7 +510,14 @@ class Space:
 
     def encode(self, g: dict) -> np.ndarray:
         """{이름: 값} → 배치 벡터. swing-it ``encode`` 와 같다: Real 끔 = 끔 끝(끔 없으면 0.5),
-        Choice = 그 수준 원핫(없으면 ``ValueError``), Ordinal = 수준 번호(없으면 0)."""
+        Choice = 그 수준 원핫(없으면 ``ValueError``), Ordinal = 수준 번호(없으면 0).
+
+        Args:
+            g: 유전자 이름 → 값.
+
+        Returns:
+            배치 벡터.
+        """
         v: list[float] = []
         for gene in self.reals:
             val = g.get(gene.name)
@@ -321,7 +537,15 @@ class Space:
     def random(self, rng: np.random.Generator, n: int) -> np.ndarray:
         """균등 추출 — swing-it ``random_x`` 와 같은 난수 순서(``rng.random((n, dim))`` 뒤 순서형
         열마다
-        ``rng.integers(0, k, size=n)``)."""
+        ``rng.integers(0, k, size=n)``).
+
+        Args:
+            rng: numpy 난수 생성기.
+            n: 뽑을 행 수.
+
+        Returns:
+            ``(n, dim)`` 배치 벡터 행렬.
+        """
         X = rng.random((n, self.dim))
         for q, k in enumerate(self.disc_sizes):
             X[:, self.n_cont + q] = rng.integers(0, k, size=n)

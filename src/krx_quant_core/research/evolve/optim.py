@@ -26,6 +26,7 @@ import math
 import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from types import ModuleType
 from typing import Any
 
 import numpy as np
@@ -39,7 +40,15 @@ BACKENDS = ("cmawm", "catcmawm", "cmawm_lib")
 _FAST_VERSIONS = ("0.13.1",)          # FastCMAwM 이 가정하는 cmaes 내부 — 정확히 이 판
 
 
-def _cmaes():
+def _cmaes() -> ModuleType:
+    """선택 의존성 ``cmaes`` 모듈을 늦게 불러온다.
+
+    Returns:
+        ``cmaes`` 모듈.
+
+    Raises:
+        ImportError: cmaes 가 설치돼 있지 않을 때.
+    """
     try:
         import cmaes  # noqa: PLC0415
     except ImportError as e:  # pragma: no cover - 설치 안내
@@ -52,9 +61,16 @@ def _cmaes():
 # FastCMAwM
 # ---------------------------------------------------------------------------
 
-def _chi2_ppf_bisect(q):
+def _chi2_ppf_bisect(q: float) -> float:
     """``cmaes._stats.chi2_ppf`` 스칼라 원본과 같은 연산 순서(df=1, 100회 이분법) — numba 로
-    컴파일한다."""
+    컴파일한다.
+
+    Args:
+        q: 확률(0~1).
+
+    Returns:
+        자유도 1 카이제곱 분포의 ``q`` 분위.
+    """
     if q == 0:
         return 0.0
     if q == 1:
@@ -78,8 +94,15 @@ def _chi2_ppf_bisect(q):
     return m
 
 
-def _jit_chi2(chi_py):
-    """numba 판을 만들고 원본과 비트 대조 — 하나라도 다르면 ``None``(원본 사용)."""
+def _jit_chi2(chi_py: Callable[[float], float]) -> Callable[[float], float] | None:
+    """numba 판을 만들고 원본과 비트 대조 — 하나라도 다르면 ``None``(원본 사용).
+
+    Args:
+        chi_py: 대조 기준인 라이브러리 스칼라 ``chi2_ppf``.
+
+    Returns:
+        numba 로 컴파일한 ``chi2_ppf``, 또는 numba 가 없거나 값이 다르면 ``None``.
+    """
     if not HAVE_NUMBA:
         return None
     f = njit(_chi2_ppf_bisect)
@@ -96,10 +119,14 @@ def _jit_chi2(chi_py):
 _STATS: tuple | None = None
 
 
-def _fast_stats():
+def _fast_stats() -> tuple[Callable[..., Any], Callable[..., Any]]:
     """scipy 없는 라이브러리 경로의 ``chi2_ppf``·``norm_cdf`` 와 같은 값을 내는 대체(스칼라 원본 +
     memo). ``chi2_ppf`` 는 같은 이분법을 numba 로 돌린다(쓰기 전에 원본과 비트 대조, 다르면
-    원본)."""
+    원본).
+
+    Returns:
+        ``(chi2_ppf, norm_cdf)`` — 한 번 만들고 모듈 전역에 캐시한다.
+    """
     global _STATS
     if _STATS is not None:
         return _STATS
@@ -109,7 +136,15 @@ def _fast_stats():
     cdf_py = _stats.norm_cdf.pyfunc
     memo: dict[float, float] = {}
 
-    def chi2_ppf(q):
+    def chi2_ppf(q: float | np.ndarray) -> np.ndarray | float:
+        """원소마다 스칼라 ``chi2_ppf`` 를 memo 와 함께 부른다.
+
+        Args:
+            q: 확률 스칼라 또는 배열.
+
+        Returns:
+            ``q`` 와 같은 모양의 분위(0차원이면 스칼라).
+        """
         a = np.asarray(q, dtype=float)
         out = np.empty(a.shape)
         flat_out = out.reshape(-1)
@@ -122,7 +157,18 @@ def _fast_stats():
             flat_out[i] = r
         return out if out.ndim else out[()]
 
-    def norm_cdf(x, loc=0.0, scale=1.0):
+    def norm_cdf(x: float | np.ndarray, loc: float | np.ndarray = 0.0,
+                 scale: float | np.ndarray = 1.0) -> np.ndarray | float:
+        """브로드캐스트한 원소마다 스칼라 ``norm_cdf`` 를 부른다.
+
+        Args:
+            x: 평가 위치.
+            loc: 정규분포 평균.
+            scale: 정규분포 표준편차.
+
+        Returns:
+            브로드캐스트 모양의 누적확률(0차원이면 스칼라).
+        """
         bx, bl, bs = np.broadcast_arrays(np.asarray(x, float), np.asarray(loc, float),
                                          np.asarray(scale, float))
         out = np.empty(bx.shape)
@@ -137,12 +183,25 @@ def _fast_stats():
 
 
 def _ask_k(opt: Any, k: int) -> tuple[np.ndarray, np.ndarray]:
-    """라이브러리 ``ask`` 를 k 번 — (평가용 x, tell 용 원 x)."""
+    """라이브러리 ``ask`` 를 k 번 — (평가용 x, tell 용 원 x).
+
+    Args:
+        opt: ``ask()`` 가 ``(평가용 x, 원 x)`` 를 돌려주는 최적화기.
+        k: 뽑을 표본 수.
+
+    Returns:
+        ``(평가용 x 행렬, tell 용 원 x 행렬)``.
+    """
     pairs = [opt.ask() for _ in range(k)]
     return np.array([p[0] for p in pairs]), np.array([p[1] for p in pairs])
 
 
-def _make_fast_cls():
+def _make_fast_cls() -> type:
+    """설치된 cmaes 위에 :class:`FastCMAwM` 클래스를 만든다(0.13.1 이 아니면 경고).
+
+    Returns:
+        ``cmaes.CMAwM`` 을 상속한 ``_FastCMAwM`` 클래스.
+    """
     cmaes = _cmaes()
     from cmaes import _cmawm, _stats  # noqa: PLC0415
 
@@ -150,7 +209,11 @@ def _make_fast_cls():
     no_scipy = _cmawm.chi2_ppf is _stats.chi2_ppf
 
     class _FastCMAwM(cmaes.CMAwM):
-        """``cmaes.CMAwM`` 와 비트 동일한 궤적을 내는 일괄 ``ask``·가속 ``tell``."""
+        """``cmaes.CMAwM`` 와 비트 동일한 궤적을 내는 일괄 ``ask``·가속 ``tell``.
+
+        Attributes:
+            FAST: cmaes 판이 가정과 맞아 가속 경로를 쓰는지.
+        """
 
         FAST = fast_ok
 
@@ -162,7 +225,14 @@ def _make_fast_cls():
 
             여기서는 같은 난수열을 덩어리로 뽑아 행렬곱 한 번으로 **확실히 범위 밖인** 행만 걸러
             낸다. 받을 행·경계 근처 행은 라이브러리와 같은 행렬-벡터 곱으로 다시 계산해 판정한다.
-            끝에 난수 상태를 되감아 쓴 행 수만큼만 전진시킨다(라이브러리와 같은 상태)."""
+            끝에 난수 상태를 되감아 쓴 행 수만큼만 전진시킨다(라이브러리와 같은 상태).
+
+            Args:
+                k: 뽑을 표본 수.
+
+            Returns:
+                ``(평가용 x 행렬, tell 용 원 x 행렬)``.
+            """
             if not self.FAST:
                 return _ask_k(self, k)
             cma = self._cma
@@ -211,11 +281,15 @@ def _make_fast_cls():
                 XE[:, di] = self._encode_discrete_params(XT[:, di])
             return XE, XT
 
-        def tell(self, solutions) -> None:
+        def tell(self, solutions: list[tuple[np.ndarray, float]]) -> None:
             """``cmaes.CMAwM.tell`` (0.13.1) 과 같은 코드.
 
             scipy 가 없으면 ``chi2_ppf``·``norm_cdf`` 만 같은 값을 내는 빠른 판
-            (:func:`_fast_stats`)으로 부른다."""
+            (:func:`_fast_stats`)으로 부른다.
+
+            Args:
+                solutions: ``(tell 용 원 x, 최소화 값)`` 목록.
+            """
             if not self.FAST:
                 return super().tell(solutions)
             chi2_ppf, norm_cdf = _fast_stats() if no_scipy else (_cmawm.chi2_ppf, _cmawm.norm_cdf)
@@ -268,8 +342,16 @@ def _make_fast_cls():
 _FAST_CLS = None
 
 
-def FastCMAwM(*args, **kwargs):  # noqa: N802 — 클래스처럼 쓰는 공장
-    """``cmaes.CMAwM`` 과 같은 인자. ``ask_batch(k)`` 를 더 가진 가속판."""
+def FastCMAwM(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 — 클래스처럼 쓰는 공장
+    """``cmaes.CMAwM`` 과 같은 인자. ``ask_batch(k)`` 를 더 가진 가속판.
+
+    Args:
+        *args: ``cmaes.CMAwM`` 위치 인자.
+        **kwargs: ``cmaes.CMAwM`` 키워드 인자.
+
+    Returns:
+        ``_FastCMAwM`` 인스턴스.
+    """
     global _FAST_CLS
     if _FAST_CLS is None:
         _FAST_CLS = _make_fast_cls()
@@ -282,36 +364,103 @@ def FastCMAwM(*args, **kwargs):  # noqa: N802 — 클래스처럼 쓰는 공장
 # ---------------------------------------------------------------------------
 
 class _Backend:
+    """최적화기 백엔드 공통 어댑터(최대화 값 ↔ 라이브러리 최소화).
+
+    Attributes:
+        opt: 감싼 라이브러리 최적화기.
+        population_size: 세대당 표본 수 λ.
+    """
+
     opt: Any
     population_size: int
 
-    def tell(self, tokens, values) -> float:
+    def tell(self, tokens: Sequence[Any], values: np.ndarray | Sequence[float]) -> float:
         """라이브러리 ``tell`` 에 (토큰, −값) 목록을 넘기고 세대 최고값을 돌려준다.
 
         swing-it ``cma_bipop_x0`` 과 같은 식 — 라이브러리가 **제자리 정렬한** 목록 위 파이썬 ``min``
-        (NaN 이 섞이면 위치 의존까지 같게)."""
+        (NaN 이 섞이면 위치 의존까지 같게).
+
+        Args:
+            tokens: ``ask_batch`` 가 돌려준 tell 토큰.
+            values: 토큰마다의 적합도(최대화).
+
+        Returns:
+            이 세대의 최고 적합도.
+        """
         sols = [(t, -float(v)) for t, v in zip(tokens, values, strict=True)]
         self.opt.tell(sols)
         return -min(v for _, v in sols)
 
     def should_stop(self) -> bool:
+        """라이브러리 종료 조건을 묻는다.
+
+        Returns:
+            멈춰야 하면 ``True``.
+        """
         return bool(self.opt.should_stop())
 
 
 class _CMAwMBackend(_Backend):
-    def __init__(self, opt: Any):
+    """CMAwM 계열(가속판·순정판) 백엔드.
+
+    Attributes:
+        opt: 감싼 CMAwM 최적화기.
+        population_size: 세대당 표본 수 λ.
+
+    Args:
+        opt: CMAwM 최적화기 인스턴스.
+    """
+
+    def __init__(self, opt: Any) -> None:
+        """최적화기를 감싼다.
+
+        Args:
+            opt: CMAwM 최적화기 인스턴스.
+        """
         self.opt = opt
         self.population_size = opt.population_size
 
-    def ask_batch(self, k: int):
+    def ask_batch(self, k: int) -> tuple[np.ndarray, list[np.ndarray]]:
+        """표본 ``k`` 개를 묻는다(가속판이면 ``ask_batch``, 아니면 ``ask`` k 번).
+
+        Args:
+            k: 뽑을 표본 수.
+
+        Returns:
+            ``(배치 벡터 행렬, tell 토큰 목록)``.
+        """
         XE, XT = self.opt.ask_batch(k) if hasattr(self.opt, "ask_batch") else _ask_k(self.opt, k)
         return XE, list(XT)
 
 
 class _CatBackend(_Backend):
-    """CatCMAwM ↔ 배치 벡터. 범주형은 원핫을 로짓 자리에 넣는다(argmax = 고른 범주)."""
+    """CatCMAwM ↔ 배치 벡터. 범주형은 원핫을 로짓 자리에 넣는다(argmax = 고른 범주).
 
-    def __init__(self, space: Space, mean: np.ndarray, sigma: float, lam: int, seed: int):
+    Attributes:
+        space: 탐색 공간.
+        k_choice: Choice 유전자마다의 범주 수.
+        opt: 감싼 ``cmaes.CatCMAwM``.
+        population_size: 세대당 표본 수 λ.
+
+    Args:
+        space: 탐색 공간.
+        mean: 배치 벡터 좌표의 시작 평균.
+        sigma: 시작 단계 크기.
+        lam: 세대당 표본 수 λ.
+        seed: 라이브러리 난수 시드.
+    """
+
+    def __init__(self, space: Space, mean: np.ndarray, sigma: float, lam: int,
+                 seed: int) -> None:
+        """배치 벡터 평균을 CatCMAwM 좌표로 옮겨 최적화기를 만든다.
+
+        Args:
+            space: 탐색 공간.
+            mean: 배치 벡터 좌표의 시작 평균.
+            sigma: 시작 단계 크기.
+            lam: 세대당 표본 수 λ.
+            seed: 라이브러리 난수 시드.
+        """
         cmaes = _cmaes()
         nr, nc = len(space.reals), space.n_cont
         self.space = space
@@ -327,7 +476,15 @@ class _CatBackend(_Backend):
                                   cov=cov, seed=seed)
         self.population_size = self.opt.population_size
 
-    def ask_batch(self, k: int):
+    def ask_batch(self, k: int) -> tuple[np.ndarray, list[Any]]:
+        """표본 ``k`` 개를 묻고 배치 벡터로 옮긴다.
+
+        Args:
+            k: 뽑을 표본 수.
+
+        Returns:
+            ``(배치 벡터 행렬, tell 토큰(라이브러리 해) 목록)``.
+        """
         sp = self.space
         X = np.empty((k, sp.dim))
         sols = []
@@ -348,6 +505,25 @@ class _CatBackend(_Backend):
 
 def make_backend(backend: str, *, space: Space | None, mean: np.ndarray, sigma: float, lam: int,
                  seed: int, cov0: np.ndarray, bounds: np.ndarray, steps: np.ndarray) -> _Backend:
+    """이름으로 최적화기 백엔드를 만든다.
+
+    Args:
+        backend: :data:`BACKENDS` 중 하나.
+        space: 탐색 공간(``"catcmawm"`` 이면 필수).
+        mean: 배치 벡터 좌표의 시작 평균.
+        sigma: 시작 단계 크기.
+        lam: 세대당 표본 수 λ.
+        seed: 라이브러리 난수 시드.
+        cov0: 시작 공분산(CMAwM 계열).
+        bounds: 좌표별 ``[lo, hi]`` 범위.
+        steps: 좌표별 이산 간격(연속은 0).
+
+    Returns:
+        ``ask_batch``·``tell``·``should_stop`` 을 가진 백엔드.
+
+    Raises:
+        ValueError: ``"catcmawm"`` 인데 ``space`` 가 없거나 이름이 틀렸을 때.
+    """
     if backend in ("cmawm", "cmawm_lib"):
         cls = FastCMAwM if backend == "cmawm" else _cmaes().CMAwM
         return _CMAwMBackend(cls(mean=mean, sigma=sigma, bounds=bounds, steps=steps, seed=seed,
@@ -365,7 +541,22 @@ def make_backend(backend: str, *, space: Space | None, mean: np.ndarray, sigma: 
 
 @dataclass
 class BipopResult:
-    """이력(평가 순서)·memo(처음 본 순서)·재시작 기록."""
+    """이력(평가 순서)·memo(처음 본 순서)·재시작 기록.
+
+    Attributes:
+        hist_x: 평가 순서의 배치 벡터(행 = 평가 한 번).
+        hist_values: 평가 순서의 적합도.
+        hist_keys: 평가 순서의 표현형 키.
+        memo: 키 → ``(값, 진입 수, payload)``(처음 본 순서).
+        restarts: 재시작마다의 기록 dict.
+
+    Args:
+        hist_x: 평가 순서의 배치 벡터(행 = 평가 한 번).
+        hist_values: 평가 순서의 적합도.
+        hist_keys: 평가 순서의 표현형 키.
+        memo: 키 → ``(값, 진입 수, payload)``(처음 본 순서).
+        restarts: 재시작마다의 기록 dict.
+    """
 
     hist_x: np.ndarray
     hist_values: np.ndarray
@@ -375,38 +566,96 @@ class BipopResult:
 
     @property
     def best_index(self) -> int:
-        """이력 순서 첫 최대."""
+        """이력 순서 첫 최대.
+
+        Returns:
+            최고 적합도가 처음 나온 이력 위치.
+        """
         return int(np.argmax(self.hist_values))
 
     @property
     def best_key(self) -> Any:
+        """최고 적합도 표현형의 키.
+
+        Returns:
+            :attr:`best_index` 위치의 키.
+        """
         return self.hist_keys[self.best_index]
 
     @property
     def best_value(self) -> float:
+        """최고 적합도.
+
+        Returns:
+            :attr:`best_index` 위치의 적합도.
+        """
         return float(self.hist_values[self.best_index])
 
     @property
     def best_payload(self) -> Any:
+        """최고 적합도 표현형의 payload.
+
+        Returns:
+            memo 에 저장된 payload.
+        """
         return self.memo[self.best_key][2]
 
     @property
     def uniq(self) -> int:
+        """평가한 서로 다른 표현형 수.
+
+        Returns:
+            memo 크기.
+        """
         return len(self.memo)
 
     def curve(self, marks: Sequence[int] = (100, 1000, 3000, 10000)) -> dict[int, float]:
+        """평가 수 표시점마다의 누적 최고 적합도(끝 평가 수도 포함).
+
+        Args:
+            marks: 볼 평가 수 표시점(이력보다 긴 것은 뺀다).
+
+        Returns:
+            평가 수 → 그때까지의 최고 적합도.
+        """
         c = np.maximum.accumulate(self.hist_values)
         ms = [m for m in (*marks, len(c)) if m <= len(c)]
         return {m: float(c[m - 1]) for m in ms}
 
     def top(self, k: int) -> list[tuple[float, Any]]:
-        """memo 값 상위 k(안정 정렬 — 같은 값이면 처음 본 순서)."""
+        """memo 값 상위 k(안정 정렬 — 같은 값이면 처음 본 순서).
+
+        Args:
+            k: 돌려줄 개수.
+
+        Returns:
+            ``(값, payload)`` 목록(값 내림차순).
+        """
         vals = sorted(self.memo.values(), key=lambda v: -v[0])[:k]
         return [(v[0], v[2]) for v in vals]
 
 
-def _default_keyfn(space: Space, canonical: Callable[[np.ndarray], np.ndarray] | None):
-    def keyfn(X: np.ndarray):
+def _default_keyfn(
+    space: Space, canonical: Callable[[np.ndarray], np.ndarray] | None
+) -> Callable[[np.ndarray], tuple[list, list]]:
+    """``space.decode`` → ``canonical`` → ``space.keys`` 로 기본 ``keyfn`` 을 만든다.
+
+    Args:
+        space: 탐색 공간.
+        canonical: 유전형 행렬을 표현형 정규형으로 바꾸는 함수(없으면 그대로).
+
+    Returns:
+        배치 벡터 행렬 → ``(키 목록, payload 목록)`` 함수.
+    """
+    def keyfn(X: np.ndarray) -> tuple[list, list]:
+        """배치 벡터 행렬을 키·payload 로 바꾼다.
+
+        Args:
+            X: 배치 벡터 행렬.
+
+        Returns:
+            ``(키 목록, payload(유전형 행) 목록)``.
+        """
         G = space.decode(X)
         if canonical is not None:
             G = canonical(G)
@@ -429,6 +678,28 @@ def bipop(evaluate: Callable, space: Space | None = None, *, budget: int, seed: 
     키·payload 는 ``keyfn(X) -> (keys, payloads)`` 가 정한다. 없으면 ``space.decode`` →
     ``canonical(G)`` → ``space.keys`` (payload = G 행). ``keyfn`` 을 주면 배치는 ``n_cont``·
     ``disc_sizes`` 로 알려 준다(``space`` 가 있으면 거기서).
+
+    Args:
+        evaluate: payload 목록 → 값 목록 또는 ``(값, 진입 수)`` 를 돌려주는 평가 함수.
+        space: 탐색 공간. 없으면 ``keyfn``·``n_cont``·``disc_sizes`` 가 필요하다.
+        budget: 총 평가 수 상한.
+        seed: 재시작·백엔드 난수 시드.
+        x0: 첫 런의 시작 평균(배치 벡터).
+        x_restart: 재시작 평균을 뽑을 배치 벡터 풀.
+        sigma0: 기본 시작 단계 크기.
+        stall: 정체 재시작을 쓸지.
+        backend: :data:`BACKENDS` 중 하나.
+        canonical: 유전형 행렬을 표현형 정규형으로 바꾸는 함수.
+        keyfn: 배치 벡터 행렬 → ``(키 목록, payload 목록)`` 함수.
+        n_cont: 연속 좌표 수(``space`` 가 없을 때).
+        disc_sizes: 이산 축마다의 수준 수(``space`` 가 없을 때).
+
+    Returns:
+        이력·memo·재시작 기록을 담은 :class:`BipopResult`.
+
+    Raises:
+        ValueError: 백엔드 이름이 틀렸거나, 필요한 ``space``·``n_cont``·
+            ``disc_sizes`` 가 빠졌을 때.
     """
     if backend not in BACKENDS:
         raise ValueError(f"backend 는 {BACKENDS} 중 하나")
@@ -457,6 +728,17 @@ def bipop(evaluate: Callable, space: Space | None = None, *, budget: int, seed: 
     n_eval, large_used, small_used, large_pop = 0, 0, 0, lam0
 
     def run_batch(XE: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """배치를 키로 바꿔 memo 에 없는 것만 평가하고 배치 순서의 값·진입 수를 낸다.
+
+        Args:
+            XE: 평가용 배치 벡터 행렬.
+
+        Returns:
+            ``(값 배열, 진입 수 배열)`` — 배치 행 순서.
+
+        Raises:
+            ValueError: ``evaluate`` 가 돌려준 값 수가 새 키 수와 다를 때.
+        """
         keys, payloads = keyfn(XE)
         first_at: dict = {}                              # 배치 안 새 키 → 처음 나온 자리(순서 유지)
         for i, kk in enumerate(keys):

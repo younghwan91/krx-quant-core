@@ -168,7 +168,12 @@ _FMAX = 1.7976931348623157e308
 
 
 def new_state_v2() -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """빈 상태(장 시작 전). ``(state, hist)``."""
+    """빈 상태(장 시작 전). ``(state, hist)``.
+
+    Returns:
+        ``(state, hist)`` — 길이 32 스칼라 상태(전방채움·직전 초 칸은 nan, 나머지 0)와
+        ``(12, RING_V2)`` nan 링버퍼.
+    """
     state = np.zeros(_N_STATE, dtype=np.float64)
     state[_S_FF : _S_LAST + 1] = np.nan
     state[_S_PB : _S_PAQ + 1] = np.nan
@@ -178,6 +183,14 @@ def new_state_v2() -> tuple[NDArray[np.float64], NDArray[np.float64]]:
 
 @njit
 def _nan_to_num(v: float) -> float:
+    """스칼라 ``np.nan_to_num`` — nan 은 0, ±inf 는 float64 최댓값(부호 유지).
+
+    Args:
+        v: 바꿀 값.
+
+    Returns:
+        유한한 값.
+    """
     if v != v:
         return 0.0
     if v == math.inf:
@@ -189,7 +202,18 @@ def _nan_to_num(v: float) -> float:
 
 @njit
 def _rsum(hist: NDArray[np.float64], row: int, total: float, t: int, w: int) -> float:
-    """원본 ``rsum``: ``c[t+1] - c[t+1-w]``, 앞머리(``t < w``)는 ``c[t+1] - 0.0``(= 부분합)."""
+    """원본 ``rsum``: ``c[t+1] - c[t+1-w]``, 앞머리(``t < w``)는 ``c[t+1] - 0.0``(= 부분합).
+
+    Args:
+        hist: 누적합을 담은 ``(행, RING_V2)`` 링버퍼.
+        row: 누적합 행 인덱스(``_H_*``).
+        total: 이번 초까지의 누적합(``c[t+1]``).
+        t: 지금 초(격자 인덱스).
+        w: 창 길이(초).
+
+    Returns:
+        최근 ``w`` 초 합(앞머리는 부분합).
+    """
     j = t - w
     prev = 0.0 if j < 0 else hist[row, j % RING_V2]
     return total - prev
@@ -197,6 +221,17 @@ def _rsum(hist: NDArray[np.float64], row: int, total: float, t: int, w: int) -> 
 
 @njit
 def _lag(hist: NDArray[np.float64], row: int, t: int, k: int) -> float:
+    """``t-k`` 초의 값. 아직 없으면 nan.
+
+    Args:
+        hist: ``(행, RING_V2)`` 링버퍼.
+        row: 읽을 행 인덱스(``_H_*``).
+        t: 지금 초(격자 인덱스).
+        k: 몇 초 전을 읽을지.
+
+    Returns:
+        ``t-k`` 초의 저장값. ``t-k < 0`` 이면 nan.
+    """
     j = t - k
     if j < 0:
         return np.nan
@@ -205,7 +240,17 @@ def _lag(hist: NDArray[np.float64], row: int, t: int, k: int) -> float:
 
 @njit
 def _roll_max(hist: NDArray[np.float64], row: int, t: int, w: int) -> float:
-    """``pandas.rolling(w, min_periods=1).max`` — 입력에 nan 이 없는 열에만 쓴다."""
+    """``pandas.rolling(w, min_periods=1).max`` — 입력에 nan 이 없는 열에만 쓴다.
+
+    Args:
+        hist: ``(행, RING_V2)`` 링버퍼(이번 초 값이 이미 들어 있어야 한다).
+        row: 읽을 행 인덱스(``_H_*``).
+        t: 지금 초(격자 인덱스).
+        w: 창 길이(초).
+
+    Returns:
+        최근 ``w`` 초(앞머리는 있는 만큼) 최댓값.
+    """
     m = hist[row, t % RING_V2]
     for k in range(1, w):
         j = t - k
@@ -219,7 +264,12 @@ def _roll_max(hist: NDArray[np.float64], row: int, t: int, w: int) -> float:
 
 @njit
 def _mean_add(state: NDArray[np.float64], val: float) -> None:
-    """pandas ``add_mean``(Kahan, 더하기 보정항)."""
+    """pandas ``add_mean``(Kahan, 더하기 보정항).
+
+    Args:
+        state: 스칼라 상태(``_S_RM_*`` 칸). 제자리에서 갱신한다.
+        val: 창에 넣을 값. nan 이면 아무것도 안 한다.
+    """
     if val == val:
         state[_S_RM_NOBS] += 1.0
         s = state[_S_RM_SUM]
@@ -238,7 +288,12 @@ def _mean_add(state: NDArray[np.float64], val: float) -> None:
 
 @njit
 def _mean_remove(state: NDArray[np.float64], val: float) -> None:
-    """pandas ``remove_mean``(Kahan, 빼기 보정항은 따로)."""
+    """pandas ``remove_mean``(Kahan, 빼기 보정항은 따로).
+
+    Args:
+        state: 스칼라 상태(``_S_RM_*`` 칸). 제자리에서 갱신한다.
+        val: 창에서 뺄 값. nan 이면 아무것도 안 한다.
+    """
     if val == val:
         state[_S_RM_NOBS] -= 1.0
         s = state[_S_RM_SUM]
@@ -252,7 +307,14 @@ def _mean_remove(state: NDArray[np.float64], val: float) -> None:
 
 @njit
 def _mean_value(state: NDArray[np.float64]) -> float:
-    """pandas ``calc_mean`` (minp=1)."""
+    """pandas ``calc_mean`` (minp=1).
+
+    Args:
+        state: 스칼라 상태(``_S_RM_*`` 칸).
+
+    Returns:
+        창 평균. 창에 값이 하나도 없으면 nan.
+    """
     nobs = state[_S_RM_NOBS]
     if nobs >= 1.0:
         result = state[_S_RM_SUM] / nobs
@@ -277,7 +339,21 @@ def _extreme(
     t: int,
     want_max: bool,
 ) -> float:
-    """원본 ``_roll_extreme``(단조 덱) 한 걸음 — 최근 300초(포함) nan 아닌 mid 의 극값."""
+    """원본 ``_roll_extreme``(단조 덱) 한 걸음 — 최근 300초(포함) nan 아닌 mid 의 극값.
+
+    Args:
+        hist: 링버퍼. ``dq_row`` 행에 덱(초 인덱스)을 두고 ``_H_MID`` 행을 읽는다.
+        state: 스칼라 상태. 덱 머리·꼬리 칸을 제자리에서 갱신한다.
+        dq_row: 덱을 담은 ``hist`` 행.
+        s_head: 덱 머리를 담은 ``state`` 칸.
+        s_tail: 덱 꼬리를 담은 ``state`` 칸.
+        x: 이번 초 mid(nan 이면 덱에 넣지 않는다).
+        t: 지금 초(격자 인덱스).
+        want_max: True 면 최댓값, False 면 최솟값.
+
+    Returns:
+        창 안 극값. 창에 nan 아닌 mid 가 없으면 nan.
+    """
     h = int(state[s_head])
     tl = int(state[s_tail])
     # 원본은 넣고 나서 앞을 버린다. 앞(창 밖 한 칸)을 먼저 버려도 남는 원소는 같고, 덱이 링버퍼
@@ -312,7 +388,19 @@ def _same_size_val(
     t: int,
 ) -> float:
     """83번 ``_window_trade_stats`` 의 ``same_val`` — 최근 10초 매수 체결 중 가장 많이 반복된
-    수량(동률이면 작은 수량) × 반복 횟수 × 창 안 마지막 매수 체결가."""
+    수량(동률이면 작은 수량) × 반복 횟수 × 창 안 마지막 매수 체결가.
+
+    Args:
+        ptr: 체결 CSR 포인터(``ptr_t0`` 초부터).
+        ptr_t0: ``ptr[0]`` 이 가리키는 초.
+        price: 체결가.
+        vol: 체결 수량.
+        side: 체결 방향(+1 매수 주도 / −1 매도 / 0 모름).
+        t: 지금 초(격자 인덱스).
+
+    Returns:
+        ``same_val``. 창 안 매수 체결이 2건 미만이면 0.
+    """
     lo = ptr[max(0, t - (_SAME_WIN - 1)) - ptr_t0]
     hi = ptr[t + 1 - ptr_t0]
     if hi == lo:
@@ -363,6 +451,20 @@ def step_v2(
     ``ptr[max(0, t-9)-ptr_t0]`` 부터 읽는다. 배치는 하루치 CSR 에 ``ptr_t0=0``, 실시간은 최근
     10초만 남긴 버퍼에 ``ptr_t0=max(0, t-9)`` 를 넘긴다 — 읽는 체결은 같다.
     ``out`` 의 ``np.log1p`` 열은 **아직 원값**이다 — 호출부가 :data:`_LOG_IDX` 에 건다.
+
+    Args:
+        x: 그 초 입력(:data:`INPUT_COLUMNS_V2` 순서, 길이 9).
+        ptr: 체결 CSR 포인터(``ptr_t0`` 초부터).
+        ptr_t0: ``ptr[0]`` 이 가리키는 초.
+        price: 체결가.
+        vol: 체결 수량.
+        side: 체결 방향(+1 매수 주도 / −1 매도 / 0 모름).
+        state: :func:`new_state_v2` 의 스칼라 상태. 제자리에서 갱신한다.
+        hist: :func:`new_state_v2` 의 링버퍼. 제자리에서 갱신한다.
+        out: 결과를 쓸 길이 ``len(STEP_COLUMNS_V2)`` 버퍼.
+        bounds: 호가단위 표 경계(:class:`~.ticks.TickTable` 의 ``bounds``).
+        ticks: 경계별 호가단위(:class:`~.ticks.TickTable` 의 ``ticks``).
+        top: 마지막 경계 이상의 호가단위.
     """
     t = int(state[_S_T])
     for k in range(9):
@@ -527,6 +629,23 @@ def _run_v2(
     ticks: NDArray[np.float64],
     top: float,
 ) -> NDArray[np.float64]:
+    """격자 전체에 :func:`step_v2` 를 차례로 돌린다(배치 커널, ``ptr_t0=0``).
+
+    Args:
+        X: ``(n초, len(INPUT_COLUMNS_V2))`` float64 연속 배열.
+        ptr: ``(n초+1,)`` 하루치 체결 CSR 포인터.
+        price: 체결가.
+        vol: 체결 수량.
+        side: 체결 방향.
+        state: :func:`new_state_v2` 의 스칼라 상태. 제자리에서 갱신한다.
+        hist: :func:`new_state_v2` 의 링버퍼. 제자리에서 갱신한다.
+        bounds: 호가단위 표 경계.
+        ticks: 경계별 호가단위.
+        top: 마지막 경계 이상의 호가단위.
+
+    Returns:
+        ``(n초, len(STEP_COLUMNS_V2))`` float64(``np.log1p`` 열은 아직 원값).
+    """
     n = X.shape[0]
     out = np.empty((n, _N_OUT), dtype=np.float64)
     for i in range(n):
@@ -535,6 +654,14 @@ def _run_v2(
 
 
 def _f64(a: ArrayLike) -> NDArray[np.float64]:
+    """float64 연속 배열로 바꾼다.
+
+    Args:
+        a: 배열로 바꿀 값.
+
+    Returns:
+        float64 C 연속 배열.
+    """
     return np.ascontiguousarray(a, dtype=np.float64)
 
 
@@ -547,6 +674,17 @@ def _check_csr(
     커널은 numba 경로에서 경계 검사를 하지 않는다. 길이가 안 맞거나 ``ptr`` 이 깨진 채 들어가면
     예외 없이 엉뚱한 메모리를 읽어 그날 피처 전부가 조용히 틀어진다 — 장중 재시작 복구에서 특히
     위험하다(틱 로그 일부만 읽어 CSR 을 만든 경우). 그래서 진입점에서 전부 막는다.
+
+    Args:
+        n: 격자 초 수.
+        ptr: 체결 CSR 포인터.
+        price: 체결가.
+        vol: 체결 수량.
+        side: 체결 방향.
+
+    Raises:
+        ValueError: ``ptr`` 길이가 ``n + 1`` 이 아니거나, 체결 배열 길이가 서로 다르거나,
+            ``ptr[0] != 0`` 이거나, ``ptr[-1]`` 이 체결 수를 넘거나, ``ptr`` 이 감소할 때.
     """
     if ptr.shape != (n + 1,):
         raise ValueError("trade_ptr must have length n + 1")
@@ -575,8 +713,15 @@ def compute_features_v2(
         inputs: ``(n초, len(INPUT_COLUMNS_V2))`` — :func:`aggregate_seconds_v2` 의 ``X``.
         trade_ptr: ``(n초+1,)`` int — 초 ``s`` 의 체결은 ``trade_*[ptr[s]:ptr[s+1]]``(시각·seq 순).
         trade_price, trade_volume, trade_side: 체결가·수량·방향(+1 매수 주도/−1 매도/0 모름).
+        tick_table: 호가단위 표. ``None`` 이면 주식 표(:func:`~.ticks.stock_tick_table`).
 
     횡단면 순위(:data:`FEATURE_SET_V2_EXCLUDED`)는 없다 — 필요하면 :func:`cross_section_ranks_v2`.
+
+    Returns:
+        ``(n초, len(STEP_COLUMNS_V2))`` float64 특징 행렬(``np.log1p`` 적용 뒤).
+
+    Raises:
+        ValueError: ``inputs`` 가 2차원이 아니거나 열 수가 ``len(INPUT_COLUMNS_V2)`` 가 아닐 때.
     """
     X = _f64(inputs)
     if X.ndim != 2 or X.shape[1] != len(INPUT_COLUMNS_V2):
@@ -605,6 +750,10 @@ def cross_section_ranks_v2(
     Returns:
         ``(cum_rank, dayret_rank)`` float64, 1 이 최상위. 순위 대상 종목 집합은 호출부 몫이다 —
         원본은 "그날 틱 500건 이상"(하루가 끝나야 아는 조건) 종목끼리였다.
+
+    Raises:
+        ValueError: ``cumval``·``last`` 모양이 다르거나 1·2차원이 아니거나, ``prevclose`` 가
+            ``(종목,)`` 이 아닐 때.
     """
     cum = np.asarray(cumval, dtype=np.float64)
     lst = np.asarray(last, dtype=np.float64)
@@ -635,6 +784,16 @@ def _push_trades(
     호출 전: ``ptr[k]`` = 초 ``max(0, t-10)+k`` 의 시작(``ptr[0] = 0``), ``ptr[min(t, 10)]`` = 끝.
     호출 뒤: 초 ``max(0, t-9)`` 부터 ``t`` 까지, ``ptr[min(t, 9)+1]`` = 끝.
     용량은 호출부가 확인한다.
+
+    Args:
+        ptr: 길이 11 버퍼 포인터. 제자리에서 갱신한다.
+        pbuf: 체결가 버퍼. 제자리에서 갱신한다.
+        vbuf: 체결 수량 버퍼. 제자리에서 갱신한다.
+        sbuf: 체결 방향 버퍼. 제자리에서 갱신한다.
+        t: 이번 초(격자 인덱스).
+        price: 초 ``t`` 의 체결가.
+        vol: 초 ``t`` 의 체결 수량.
+        side: 초 ``t`` 의 체결 방향.
     """
     if t >= _SAME_WIN:
         base = ptr[1]
@@ -667,11 +826,23 @@ class SecondFeatureStreamV2:
       인스턴스당 수십 KB.
     - 장중 재시작: 커널 상태는 그날 09:00 부터의 누적(누적대금·Kahan 합·300초 덱)이라 중간부터
       시작하면 숫자가 달라진다. 그날 초 격자를 처음부터 다시 넣는다 — :meth:`from_history`.
+
+    Attributes:
+        seconds: 지금까지 넣은 초 수(읽기 전용 속성).
+        nbytes: 내부 배열이 차지하는 바이트(읽기 전용 속성).
+
+    Args:
+        tick_table: 호가단위 표. ``None`` 이면 주식 표(:func:`~.ticks.stock_tick_table`).
     """
 
     _INIT_TRADES = 256
 
     def __init__(self, *, tick_table: TickTable | None = None) -> None:
+        """빈 상태(장 시작 전)의 스트림을 만든다.
+
+        Args:
+            tick_table: 호가단위 표. ``None`` 이면 주식 표.
+        """
         tt = tick_table or stock_tick_table()
         self._bounds, self._ticks, self._top = tt.bounds, tt.ticks, tt.top
         self._state, self._hist = new_state_v2()
@@ -693,7 +864,23 @@ class SecondFeatureStreamV2:
         tick_table: TickTable | None = None,
     ) -> SecondFeatureStreamV2:
         """장중 재시작 복구 — 그날 09:00 부터 지난 초들(:func:`compute_features_v2` 와 같은 입력)을
-        :meth:`update_array` 로 다시 넣은 스트림. 다음 호출은 초 ``len(inputs)`` 다."""
+        :meth:`update_array` 로 다시 넣은 스트림. 다음 호출은 초 ``len(inputs)`` 다.
+
+        Args:
+            inputs: ``(n초, len(INPUT_COLUMNS_V2))`` — 그날 09:00 부터 지난 초들.
+            trade_ptr: ``(n초+1,)`` 체결 CSR 포인터.
+            trade_price: 체결가.
+            trade_volume: 체결 수량.
+            trade_side: 체결 방향(+1 매수 주도/−1 매도/0 모름).
+            tick_table: 호가단위 표. ``None`` 이면 주식 표.
+
+        Returns:
+            ``n초`` 를 다 넣은 스트림.
+
+        Raises:
+            ValueError: ``inputs`` 가 2차원이 아니거나 열 수가 ``len(INPUT_COLUMNS_V2)`` 가
+                아닐 때.
+        """
         X = _f64(inputs)
         if X.ndim != 2 or X.shape[1] != len(INPUT_COLUMNS_V2):
             raise ValueError(f"inputs must be (n, {len(INPUT_COLUMNS_V2)})")
@@ -708,12 +895,20 @@ class SecondFeatureStreamV2:
 
     @property
     def seconds(self) -> int:
-        """지금까지 넣은 초 수(= 다음 초의 격자 인덱스)."""
+        """지금까지 넣은 초 수(= 다음 초의 격자 인덱스).
+
+        Returns:
+            넣은 초 수.
+        """
         return int(self._state[_S_T])
 
     @property
     def nbytes(self) -> int:
-        """내부 배열이 차지하는 바이트(메모리 상한 점검용)."""
+        """내부 배열이 차지하는 바이트(메모리 상한 점검용).
+
+        Returns:
+            상태·링버퍼·출력·체결 버퍼의 ``nbytes`` 합.
+        """
         arrs = (self._state, self._hist, self._out, self._ptr, self._price, self._vol, self._side)
         return sum(a.nbytes for a in arrs)
 
@@ -721,6 +916,16 @@ class SecondFeatureStreamV2:
         self, x: NDArray[np.float64], price: NDArray[np.float64], vol: NDArray[np.float64],
         side: NDArray[np.float64],
     ) -> None:  # fmt: skip
+        """체결 버퍼를 (필요하면 늘려) 갱신하고 :func:`step_v2` 로 한 초 전진한다.
+
+        결과는 ``self._out`` 에 남는다(``np.log1p`` 열은 아직 원값).
+
+        Args:
+            x: 그 초 입력(:data:`INPUT_COLUMNS_V2` 순서) float64 배열.
+            price: 그 초 체결가.
+            vol: 그 초 체결 수량.
+            side: 그 초 체결 방향.
+        """
         t = self.seconds
         ptr = self._ptr
         k = len(price)
@@ -745,7 +950,21 @@ class SecondFeatureStreamV2:
         side: ArrayLike = (),
     ) -> NDArray[np.float64]:
         """한 초(``x``: :data:`INPUT_COLUMNS_V2`, 그 초 체결들)를 넣고 새 배열
-        (:data:`STEP_COLUMNS_V2`)을 돌려준다."""
+        (:data:`STEP_COLUMNS_V2`)을 돌려준다.
+
+        Args:
+            x: 그 초 입력(:data:`INPUT_COLUMNS_V2` 순서, 길이 9).
+            price: 그 초 체결가들(없으면 빈 배열).
+            volume: 그 초 체결 수량들.
+            side: 그 초 체결 방향들(+1 매수 주도/−1 매도/0 모름).
+
+        Returns:
+            길이 ``len(STEP_COLUMNS_V2)`` 새 float64 배열(``np.log1p`` 적용 뒤).
+
+        Raises:
+            ValueError: ``x`` 길이가 ``len(INPUT_COLUMNS_V2)`` 가 아니거나, ``price``·
+                ``volume``·``side`` 길이가 다를 때.
+        """
         xa = _f64(x)
         pa, va, sa = _f64(price).reshape(-1), _f64(volume).reshape(-1), _f64(side).reshape(-1)
         if xa.shape != (len(INPUT_COLUMNS_V2),):
@@ -773,7 +992,25 @@ class SecondFeatureStreamV2:
         volume: ArrayLike = (),
         side: ArrayLike = (),
     ) -> dict[str, float]:
-        """:meth:`update_array` 의 키워드판 → ``{열: 값}``."""
+        """:meth:`update_array` 의 키워드판 → ``{열: 값}``.
+
+        Args:
+            bid: 매수1호가. 갱신이 없으면 nan.
+            ask: 매도1호가. 갱신이 없으면 nan.
+            strength: 그 초 마지막 틱의 체결강도.
+            bidqty1: 유효 스냅샷의 매수1호가 잔량.
+            askqty1: 유효 스냅샷의 매도1호가 잔량.
+            bid_depth3: (매수 1~3호가 잔량 합) × 매수1호가.
+            ask_depth3: (매도 1~3호가 잔량 합) × 매도1호가.
+            bidqty1_raw: 유효 여부와 상관없이 마지막 스냅샷의 매수1호가 잔량.
+            askqty1_raw: 유효 여부와 상관없이 마지막 스냅샷의 매도1호가 잔량.
+            price: 그 초 체결가들(없으면 빈 배열).
+            volume: 그 초 체결 수량들.
+            side: 그 초 체결 방향들(+1 매수 주도/−1 매도/0 모름).
+
+        Returns:
+            ``{열: 값}`` — 키는 :data:`STEP_COLUMNS_V2`.
+        """
         x = (bid, ask, strength, bidqty1, askqty1, bid_depth3, ask_depth3, bidqty1_raw,
              askqty1_raw)  # fmt: skip
         r = self.update_array(x, price, volume, side)
@@ -801,6 +1038,19 @@ def aggregate_seconds_v2(
     ``quotes``(``ts, bid1, ask1, bidqty1..3, askqty1..3``)는 ``ts`` 순이어야 한다(같은 초는 마지막
     값). 장 밖(기본 09:00~15:20) 행은 버린다. 원본 83번 ``build_code``·84번 ``_extra`` 의 초 격자
     입력과 같은 값이다.
+
+    Args:
+        ticks: 체결 틱 표.
+        quotes: 호가 스냅샷 표(비어 있으면 호가 열은 틱 값만 쓴다).
+        start_sec: 격자 시작(하루 중 초). ``None`` 이면 09:00.
+        end_sec: 격자 끝(하루 중 초, 미포함). ``None`` 이면 15:20.
+
+    Returns:
+        ``(X, (ptr, price, volume, side))`` — ``X`` 는 ``(n초, len(INPUT_COLUMNS_V2))``,
+        나머지는 체결 CSR.
+
+    Raises:
+        ValueError: 장 안 ``ticks`` 가 시각 순으로 정렬돼 있지 않을 때.
     """
     start = SESSION_START_SEC if start_sec is None else start_sec
     end = SESSION_END_SEC if end_sec is None else end_sec

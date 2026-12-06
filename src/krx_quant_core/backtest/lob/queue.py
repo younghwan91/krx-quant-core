@@ -65,7 +65,16 @@ STATUS_CANCELED = 3  #: 대기 시간 끝까지 한 주도 체결 안 됨.
 
 @dataclass(frozen=True)
 class LimitFillResult:
-    """주문마다 한 칸. 체결 없으면 ``avg_price`` nan, ``first_fill_sec`` −1."""
+    """주문마다 한 칸. 체결 없으면 ``avg_price`` nan, ``first_fill_sec`` −1.
+
+    Attributes:
+        filled_qty: 체결 수량(주).
+        avg_price: 체결 평균가. 체결 없으면 nan.
+        taker_qty: 도착 즉시 반대 호가를 치고 체결된 수량(수수료 구분용).
+        first_fill_sec: 첫 체결 초. 체결 없으면 −1.
+        done_sec: 전량 체결 초 또는 취소 초. 주문이 안 들어갔으면 −1.
+        status: ``STATUS_*`` 코드.
+    """
 
     filled_qty: NDArray[np.float64]
     avg_price: NDArray[np.float64]
@@ -77,6 +86,16 @@ class LimitFillResult:
 
 @njit
 def _qty_at(px: NDArray[np.float64], qty: NDArray[np.float64], price: float) -> float:
+    """한 초 호가 단계 중 ``price`` 와 같은 가격의 잔량.
+
+    Args:
+        px: 그 초 한쪽 호가 가격(단계별).
+        qty: 그 초 한쪽 호가 잔량(단계별).
+        price: 찾을 가격.
+
+    Returns:
+        그 가격의 잔량. 보이는 단계에 없으면 nan.
+    """
     for k in range(px.shape[0]):
         if px[k] == price:
             return qty[k]
@@ -87,6 +106,18 @@ def _qty_at(px: NDArray[np.float64], qty: NDArray[np.float64], price: float) -> 
 def _trade_vol(
     ptr: NDArray[np.int64], tpx: NDArray[np.float64], vol: NDArray[np.float64], s: int, price: float
 ) -> float:
+    """초 ``s`` 에 ``price`` 에서 난 체결량(CSR 조회).
+
+    Args:
+        ptr: 초별 CSR 포인터(:class:`~.book.LevelTrades` 의 ``ptr``).
+        tpx: 체결 가격 배열.
+        vol: 가격별 체결량(매수 주도 또는 매도 주도 쪽).
+        s: 조회할 초.
+        price: 찾을 가격.
+
+    Returns:
+        그 가격의 체결량. 없으면 0.
+    """
     for j in range(ptr[s], ptr[s + 1]):
         if tpx[j] == price:
             return vol[j]
@@ -95,6 +126,16 @@ def _trade_vol(
 
 @njit
 def _qfunc(x: float, model: int, power: float) -> float:
+    """확률 대기열 모델의 가중 함수 ``f(x)`` — ``x**power`` 또는 ``log(1+x)``.
+
+    Args:
+        x: 잔량(음수면 0 으로 자른다).
+        model: 모델 코드. ``_M_POW`` 면 거듭제곱, 그 밖은 로그.
+        power: ``prob_power`` 의 지수.
+
+    Returns:
+        ``f(x)``.
+    """
     if x < 0.0:
         x = 0.0
     if model == _M_POW:
@@ -130,6 +171,32 @@ def _simulate_limit(
     NDArray[np.int64],
     NDArray[np.int8],
 ]:
+    """주문 묶음 시뮬레이션 커널 — 모듈 설명의 가정·판정 순서를 그대로 따른다.
+
+    Args:
+        side: 주문별 방향(+1 매수 / −1 매도).
+        price: 주문별 지정가.
+        qty: 주문별 수량(주).
+        place: 주문별 낸 초.
+        latency: 주문별 지연(정수 초).
+        max_wait: 도착 뒤 최대 대기 초.
+        model: :data:`QUEUE_MODELS` 안의 인덱스(``_M_*``).
+        power: ``prob_power`` 의 지수.
+        bid_px: ``(n초, levels)`` 매수 호가 가격.
+        bid_qty: ``(n초, levels)`` 매수 호가 잔량.
+        ask_px: ``(n초, levels)`` 매도 호가 가격.
+        ask_qty: ``(n초, levels)`` 매도 호가 잔량.
+        ptr: 초별 체결 CSR 포인터.
+        tpx: 체결 가격.
+        buy_vol: 가격별 매수 주도 체결량.
+        sell_vol: 가격별 매도 주도 체결량.
+        lo: 초별 체결가 최저(체결 없으면 nan).
+        hi: 초별 체결가 최고(체결 없으면 nan).
+
+    Returns:
+        :class:`LimitFillResult` 필드 순서의 배열 여섯 개
+        ``(filled_qty, avg_price, taker_qty, first_fill_sec, done_sec, status)``.
+    """
     m = side.shape[0]
     n = bid_px.shape[0]
     levels = bid_px.shape[1]
@@ -277,6 +344,20 @@ def _simulate_limit(
 
 
 def _vec(a: Any, m: int, dtype: Any, name: str) -> NDArray[Any]:
+    """스칼라는 길이 ``m`` 으로 늘리고, 배열은 1차원 연속 배열로 펴서 길이를 확인한다.
+
+    Args:
+        a: 스칼라 또는 주문별 값.
+        m: 주문 수.
+        dtype: 바꿀 자료형.
+        name: 오류 메시지에 쓸 인자 이름.
+
+    Returns:
+        길이 ``m`` 1차원 배열.
+
+    Raises:
+        ValueError: 배열 길이가 ``m`` 이 아닐 때.
+    """
     arr = np.asarray(a, dtype=dtype)
     if arr.ndim == 0:
         return np.full(m, arr, dtype=dtype)
@@ -311,6 +392,14 @@ def simulate_limit_orders(
         latency: 주문 → 도착 지연(정수 초, 스칼라 또는 주문별 — 실측 분포에서 뽑아 넣는다).
         queue_model: :data:`QUEUE_MODELS` 중 하나.
         power: ``prob_power`` 의 지수.
+
+    Returns:
+        주문별 체결 결과(:class:`LimitFillResult`).
+
+    Raises:
+        ValueError: ``queue_model`` 이 :data:`QUEUE_MODELS` 밖이거나, ``max_wait`` 또는
+            ``latency`` 가 음수이거나, ``book``·``trades`` 의 초 격자가 다르거나, ``side`` 가
+            ±1 이 아닐 때.
     """
     if queue_model not in QUEUE_MODELS:
         raise ValueError(f"queue_model must be one of {QUEUE_MODELS}: {queue_model!r}")

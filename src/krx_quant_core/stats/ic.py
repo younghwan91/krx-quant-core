@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -38,6 +39,23 @@ def _ic_series(
     trade_value: np.ndarray | None,
     rank_ic_kwargs: dict,
 ) -> dict:
+    """지평 하나의 ``rank_ic`` 를 일별 IC 열과 함께 부른다.
+
+    Args:
+        signal: ``code × date`` 신호 패널.
+        close: ``code × date`` 종가 패널.
+        dates: 열 라벨(날짜) 목록.
+        horizon: 선행수익 지평(거래일).
+        trade_value: ``code × date`` 거래대금 패널. ``None`` 이면 ADV 하한을 끈다.
+        rank_ic_kwargs: ``rank_ic`` 에 넘길 추가 인자.
+
+    Returns:
+        ``rank_ic(..., return_series=True)`` 의 반환 dict.
+
+    Raises:
+        TypeError: ``rank_ic_kwargs`` 에 ``horizon``·``return_series`` 가 있을 때.
+        ValueError: ``trade_value`` 없이 ``adv_floor > 0`` 을 줄 때.
+    """
     # 지연 import — stats 를 import 할 때 backtest 패키지 전체를 끌어오지 않는다.
     from ..backtest.crosssectional import rank_ic
 
@@ -54,10 +72,27 @@ def _ic_series(
 
 
 def _sd(ic: np.ndarray) -> float:
+    """표본 표준편차(ddof=1).
+
+    Args:
+        ic: 일별 IC 배열.
+
+    Returns:
+        표준편차. 표본이 2 개 미만이면 NaN.
+    """
     return float(np.std(ic, ddof=1)) if len(ic) >= 2 else float("nan")
 
 
 def _ir(mean: float, sd: float) -> float:
+    """정보비율 ``mean / sd``.
+
+    Args:
+        mean: IC 평균.
+        sd: IC 표준편차.
+
+    Returns:
+        ``mean / sd``. ``sd`` 가 유한한 양수가 아니면 NaN.
+    """
     return mean / sd if np.isfinite(sd) and sd > 0 else float("nan")
 
 
@@ -68,13 +103,21 @@ def ic_decay(
     horizons: Sequence[int] = DEFAULT_HORIZONS,
     *,
     trade_value: np.ndarray | None = None,
-    **rank_ic_kwargs,
+    **rank_ic_kwargs: Any,
 ) -> pd.DataFrame:
     """지평별 순위 IC — 신호가 며칠 동안 살아 있나.
 
     지평 ``h`` 마다 ``rank_ic(close, trade_value, signal, dates, horizon=h, **rank_ic_kwargs)``
     를 한 번 부른다. ``ic_mean``·``nw_t``·``n`` 은 그 반환의 ``ic_mean``·``ic_nw_t``·``n_days``
     그대로, ``ic_sd`` 는 같은 일별 IC 열의 표본 표준편차(ddof=1), ``icir = ic_mean / ic_sd``.
+
+    Args:
+        signal: ``code × date`` 신호 패널.
+        close: ``code × date`` 종가 패널.
+        dates: 열 라벨(날짜) 목록.
+        horizons: 볼 지평(거래일) 목록.
+        trade_value: ``code × date`` 거래대금 패널. ``None`` 이면 ADV 하한을 끈다.
+        **rank_ic_kwargs: ``rank_ic`` 에 넘길 추가 인자.
 
     Returns:
         ``DataFrame[h, ic_mean, ic_sd, icir, nw_t, n]`` — ``horizons`` 순서, 한 지평 한 행.
@@ -97,7 +140,7 @@ def rolling_ic(
     horizon: int,
     window: int = 12,
     trade_value: np.ndarray | None = None,
-    **rank_ic_kwargs,
+    **rank_ic_kwargs: Any,
 ) -> pd.DataFrame:
     """겹치지 않는 표본의 이동 IC·ICIR — 모델 드리프트 모니터링.
 
@@ -106,8 +149,20 @@ def rolling_ic(
     빠진 날은 건너뛴다). 그 표본열에 ``window`` 개 이동창으로 평균·표준편차(ddof=1)·IR 을 낸다.
     ``horizon=20, window=12`` 면 대략 월 IC 1년 창이다. 창이 덜 찬 행은 NaN.
 
+    Args:
+        signal: ``code × date`` 신호 패널.
+        close: ``code × date`` 종가 패널.
+        dates: 열 라벨(날짜) 목록.
+        horizon: 선행수익 지평(거래일). 표본 간 최소 간격이기도 하다.
+        window: 이동창 표본 수(2 이상).
+        trade_value: ``code × date`` 거래대금 패널. ``None`` 이면 ADV 하한을 끈다.
+        **rank_ic_kwargs: ``rank_ic`` 에 넘길 추가 인자.
+
     Returns:
         ``DataFrame[date, ic, ic_mean, ic_sd, icir, n]`` — ``n`` 은 창 안 표본 수(덜 차면 그만큼).
+
+    Raises:
+        ValueError: ``window`` 가 2 미만일 때.
     """
     if window < 2:
         raise ValueError("window 는 2 이상이어야 한다(표준편차)")
@@ -134,6 +189,15 @@ def rolling_ic(
 
 
 def _top_members(col: np.ndarray, top_q: float) -> np.ndarray:
+    """한 열의 상위 분위 행 위치(동점은 행 순서).
+
+    Args:
+        col: 한 기간의 신호 열.
+        top_q: 상위 비율. 최소 1 종목은 고른다.
+
+    Returns:
+        상위 종목의 행 위치 배열. 유한값이 없으면 빈 배열.
+    """
     ok = np.flatnonzero(np.isfinite(col))
     if ok.size == 0:
         return ok
@@ -155,8 +219,17 @@ def signal_turnover(
     호출부가 열을 고른다(예: ``signal[:, ::20]``). ``A_t`` 는 열 ``t`` 의 유한값 중 상위
     ``floor(top_q·n)``(최소 1) 종목, 동점은 행 순서로 끊는다. 첫 열과 어느 한쪽 구성이 빈 열은 NaN.
 
+    Args:
+        signal: ``code × date`` 신호 패널.
+        top_q: 상위 비율 ``(0, 1]``.
+        dates: 열 라벨. 주면 결과 인덱스로 쓴다.
+
     Returns:
         길이 ``T`` Series(``name="turnover"``, 인덱스 = ``dates`` 또는 열 위치).
+
+    Raises:
+        ValueError: ``top_q`` 가 범위 밖이거나 ``signal`` 이 2차원이 아니거나
+            ``dates`` 길이가 열 수와 다를 때.
     """
     if not 0 < top_q <= 1:
         raise ValueError("top_q 는 (0, 1] 이어야 한다")

@@ -21,7 +21,14 @@ __all__ = ["PUBLISHED_COLUMN", "TradingCalendar", "align_to_trading_days"]
 
 
 def _as_date(value: date | datetime | str) -> date:
-    """``date``·``datetime``(``pd.Timestamp`` 포함)·ISO 문자열을 ``date`` 로."""
+    """``date``·``datetime``(``pd.Timestamp`` 포함)·ISO 문자열을 ``date`` 로.
+
+    Args:
+        value: 날짜·시각 객체 또는 ISO 형식 문자열.
+
+    Returns:
+        시각 성분을 버린 ``date``.
+    """
     if isinstance(value, datetime):  # pd.Timestamp 도 datetime 하위형
         return value.date()
     if isinstance(value, date):
@@ -30,7 +37,11 @@ def _as_date(value: date | datetime | str) -> date:
 
 
 class TradingCalendar:
-    """관측 거래일 집합 위의 조회 연산. 불변이다."""
+    """관측 거래일 집합 위의 조회 연산. 불변이다.
+
+    Args:
+        days: 관측된 거래일 목록. 중복·순서는 상관없다.
+    """
 
     __slots__ = ("_days", "_set")
 
@@ -40,51 +51,97 @@ class TradingCalendar:
 
     @classmethod
     def from_dates(cls, dates: Iterable[date | datetime | str]) -> TradingCalendar:
-        """거래일 목록(중복·순서 무관, ``pd.Series`` 가능)으로 달력을 만든다."""
+        """거래일 목록(중복·순서 무관, ``pd.Series`` 가능)으로 달력을 만든다.
+
+        Args:
+            dates: 거래일 목록.
+
+        Returns:
+            새 :class:`TradingCalendar`.
+        """
         return cls(dates)
 
     # --- 기본 ---------------------------------------------------------------
     @property
     def sessions(self) -> tuple[date, ...]:
+        """오름차순으로 정렬된 전체 거래일."""
         return self._days
 
     @property
     def first(self) -> date:
+        """첫 거래일. 달력이 비었으면 ``LookupError``."""
         return self._require_nonempty()[0]
 
     @property
     def last(self) -> date:
+        """마지막 관측 거래일. 달력이 비었으면 ``LookupError``."""
         return self._require_nonempty()[-1]
 
     def __len__(self) -> int:
+        """거래일 수."""
         return len(self._days)
 
     def __iter__(self) -> Iterator[date]:
+        """거래일을 오름차순으로 순회한다."""
         return iter(self._days)
 
     def __contains__(self, d: object) -> bool:
+        """``d`` 가 거래일인가. 날짜로 바꿀 수 없는 값이면 False.
+
+        Args:
+            d: 검사할 값.
+
+        Returns:
+            관측된 거래일이면 True.
+        """
         try:
             return _as_date(d) in self._set  # type: ignore[arg-type]
         except (TypeError, ValueError):
             return False
 
     def __repr__(self) -> str:
+        """범위와 거래일 수를 담은 표현."""
         if not self._days:
             return "TradingCalendar(empty)"
         return f"TradingCalendar({self._days[0]}..{self._days[-1]}, n={len(self._days)})"
 
     def _require_nonempty(self) -> tuple[date, ...]:
+        """비어 있지 않은 거래일 튜플을 돌려준다.
+
+        Returns:
+            정렬된 거래일 튜플.
+
+        Raises:
+            LookupError: 달력이 비었을 때.
+        """
         if not self._days:
             raise LookupError("trading calendar is empty")
         return self._days
 
     # --- 조회 ---------------------------------------------------------------
     def is_session(self, d: date | datetime | str) -> bool:
-        """``d`` 가 관측된 거래일인가. 범위 밖이면 False(모르는 날)."""
+        """``d`` 가 관측된 거래일인가. 범위 밖이면 False(모르는 날).
+
+        Args:
+            d: 검사할 날짜.
+
+        Returns:
+            관측된 거래일이면 True.
+        """
         return _as_date(d) in self._set
 
     def previous_session(self, d: date | datetime | str) -> date:
-        """``d`` **이전**(당일 제외) 마지막 거래일. 없으면 ``LookupError``."""
+        """``d`` **이전**(당일 제외) 마지막 거래일. 없으면 ``LookupError``.
+
+        Args:
+            d: 기준 날짜(거래일이 아니어도 된다).
+
+        Returns:
+            ``d`` 보다 앞선 마지막 거래일.
+
+        Raises:
+            LookupError: ``d`` 이전 거래일이 달력에 없을 때.
+        """
         day = _as_date(d)
         i = bisect.bisect_left(self._days, day)
         if i == 0:
@@ -92,7 +149,17 @@ class TradingCalendar:
         return self._days[i - 1]
 
     def next_session(self, d: date | datetime | str) -> date:
-        """``d`` **이후**(당일 제외) 첫 거래일. 관측 범위를 넘으면 ``LookupError``."""
+        """``d`` **이후**(당일 제외) 첫 거래일. 관측 범위를 넘으면 ``LookupError``.
+
+        Args:
+            d: 기준 날짜(거래일이 아니어도 된다).
+
+        Returns:
+            ``d`` 보다 뒤의 첫 거래일.
+
+        Raises:
+            LookupError: ``d`` 이후 거래일이 관측 범위에 없을 때.
+        """
         day = _as_date(d)
         i = bisect.bisect_right(self._days, day)
         if i >= len(self._days):
@@ -102,7 +169,15 @@ class TradingCalendar:
     def sessions_between(
         self, start: date | datetime | str, end: date | datetime | str
     ) -> list[date]:
-        """``start`` ~ ``end`` (양끝 포함) 사이의 거래일. ``start > end`` 면 빈 목록."""
+        """``start`` ~ ``end`` (양끝 포함) 사이의 거래일. ``start > end`` 면 빈 목록.
+
+        Args:
+            start: 구간 시작일(포함).
+            end: 구간 끝일(포함).
+
+        Returns:
+            구간 안의 거래일을 오름차순으로 담은 목록.
+        """
         a, b = _as_date(start), _as_date(end)
         lo = bisect.bisect_left(self._days, a)
         hi = bisect.bisect_right(self._days, b)
@@ -115,6 +190,17 @@ class TradingCalendar:
         규칙(당일 포함인지)에 따라 답이 갈리므로 호출부가 먼저
         :meth:`next_session`/:meth:`previous_session` 으로 정해야 한다.
         범위를 벗어나면 ``LookupError``.
+
+        Args:
+            d: 기준 거래일.
+            n: 이동할 거래일 수. 음수면 앞으로.
+
+        Returns:
+            ``n`` 거래일 떨어진 거래일.
+
+        Raises:
+            ValueError: ``d`` 가 거래일이 아닐 때.
+            LookupError: 결과가 달력 범위를 벗어날 때.
         """
         day = _as_date(d)
         if day not in self._set:

@@ -19,11 +19,18 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from krx_quant_core.data.risk_inputs import STYLE_NAMES, load_risk_inputs, style_panels
 from krx_quant_core.risk.factor_model import bias_statistic, build_risk_model, standardize
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from krx_quant_core.data.risk_inputs import RiskInputs
+    from krx_quant_core.risk.factor_model import RiskModel
 
 START, END = "2019-07-01", "2023-12-28"
 HORIZON = 21
@@ -31,7 +38,19 @@ N_RANDOM, RANDOM_NAMES = 100, 50
 SEED = 20261101
 
 
-def exposures(x, raw: dict[str, np.ndarray], mask: np.ndarray) -> dict[str, np.ndarray]:
+def exposures(
+    x: RiskInputs, raw: dict[str, np.ndarray], mask: np.ndarray
+) -> dict[str, np.ndarray]:
+    """스타일 원천을 날마다 표준화하고 유니버스 안 결측 노출을 0 으로 채운다.
+
+    Args:
+        x: 위험모델 입력 패널(시총 사용).
+        raw: 스타일 이름 → ``code × date`` 원천 패널.
+        mask: ``code × date`` 추정 유니버스 마스크.
+
+    Returns:
+        스타일 이름 → 표준화된 노출 패널. 유니버스가 30종목 미만인 날은 NaN.
+    """
     out = {}
     for k, v in raw.items():
         e = np.full_like(v, np.nan)
@@ -46,7 +65,17 @@ def exposures(x, raw: dict[str, np.ndarray], mask: np.ndarray) -> dict[str, np.n
     return out
 
 
-def month_ends(dates, lo: str, last_index: int) -> list[int]:
+def month_ends(dates: pd.DatetimeIndex, lo: str, last_index: int) -> list[int]:
+    """``lo`` 이후 월말 거래일 위치 중 ``HORIZON`` 일 뒤가 범위 안인 것.
+
+    Args:
+        dates: 거래일 인덱스.
+        lo: 시작일(ISO 문자열, 포함).
+        last_index: 쓸 수 있는 마지막 열 위치.
+
+    Returns:
+        월말 거래일의 열 위치 목록.
+    """
     idx = []
     for i in range(len(dates) - 1):
         if dates[i] >= np.datetime64(lo) and dates[i].month != dates[i + 1].month:
@@ -56,6 +85,11 @@ def month_ends(dates, lo: str, last_index: int) -> list[int]:
 
 
 def main() -> int:
+    """월말마다 위험모델을 만들어 포트별 바이어스 통계를 찍는다.
+
+    Returns:
+        종료 코드 0.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
     args = ap.parse_args()
@@ -87,7 +121,19 @@ def main() -> int:
         idx = m.codes.astype(int)
         fwd = np.nan_to_num(R[idx, a + 1 : a + 1 + HORIZON], nan=0.0).sum(axis=1)
 
-        def z(w, fwd=fwd, m=m):
+        def z(
+            w: np.ndarray, fwd: np.ndarray = fwd, m: RiskModel = m
+        ) -> tuple[float, float]:
+            """포트 ``w`` 의 실현 수익과 예측 표준편차.
+
+            Args:
+                w: 종목 가중치.
+                fwd: 다음 ``HORIZON`` 일 누적 수익.
+                m: 그 시점 위험모델.
+
+            Returns:
+                ``(실현 수익, 예측 표준편차)``.
+            """
             return float(w @ fwd), float(np.sqrt(HORIZON * m.var(w)))
 
         rnd = []

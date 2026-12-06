@@ -27,6 +27,14 @@ def require_host(expected: str, *, what: str = "this command", hint: str = "") -
 
     메시지에 기대 호스트와 현재 호스트를 둘 다 적는다 — 잘못된 곳에서 돌렸을 때
     어디로 가야 하는지 바로 보이게.
+
+    Args:
+        expected: 허용 호스트명.
+        what: 메시지에 쓰는 명령 이름.
+        hint: 메시지 끝에 덧붙일 안내.
+
+    Raises:
+        RuntimeError: 현재 호스트가 ``expected`` 가 아닐 때.
     """
     host = socket.gethostname()
     if host != expected:
@@ -37,7 +45,11 @@ def require_host(expected: str, *, what: str = "this command", hint: str = "") -
 
 
 def require_backtest_host() -> None:
-    """simnode 가 아니면 ``RuntimeError`` (daytrade-it 과 같은 메시지)."""
+    """simnode 가 아니면 ``RuntimeError`` (daytrade-it 과 같은 메시지).
+
+    Raises:
+        RuntimeError: 현재 호스트가 :data:`BACKTEST_HOST` 가 아닐 때.
+    """
     host = socket.gethostname()
     if host != BACKTEST_HOST:
         raise RuntimeError(

@@ -78,6 +78,12 @@ def standardize(
         cap: ``(N,)`` 시가총액(가중용, 단위 무관).
         mask: ``(N,)`` bool 유니버스. ``None`` 이면 전부 참.
         clip: 윈저 폭(σ̂ 배수). ``0`` 이하면 윈저하지 않는다.
+
+    Returns:
+        ``(N,)`` 표준화 노출. 유효하지 않은 자리는 NaN.
+
+    Raises:
+        ValueError: ``raw``·``cap``·``mask`` 가 같은 길이의 1차원 배열이 아닐 때.
     """
     x = np.asarray(raw, dtype=np.float64)
     c = np.asarray(cap, dtype=np.float64)
@@ -107,15 +113,39 @@ def standardize(
 
 
 def _label_ok(x: object) -> bool:
+    """업종 라벨로 쓸 수 있는 값(빈 문자열이 아닌 문자열)인지.
+
+    Args:
+        x: 라벨 후보.
+
+    Returns:
+        비어 있지 않은 ``str`` 이면 True.
+    """
     return isinstance(x, str) and x != ""
 
 
 def _industry_names(labels: np.ndarray) -> list[str]:
+    """라벨 배열에 나온 유효 업종 이름의 정렬된 합집합.
+
+    Args:
+        labels: 임의 모양의 업종 라벨 배열.
+
+    Returns:
+        정렬된 업종 이름 목록.
+    """
     return sorted({x for x in np.asarray(labels, dtype=object).ravel() if _label_ok(x)})
 
 
 def _label_index(labels: np.ndarray, names: Sequence[str]) -> np.ndarray:
-    """라벨 배열 → 같은 모양의 업종 번호(``names`` 위치), 없는 라벨은 -1."""
+    """라벨 배열 → 같은 모양의 업종 번호(``names`` 위치), 없는 라벨은 -1.
+
+    Args:
+        labels: 임의 모양의 업종 라벨 배열.
+        names: 업종 이름 목록(번호 = 이 목록의 위치).
+
+    Returns:
+        ``labels`` 와 같은 모양의 ``int64`` 업종 번호 배열.
+    """
     lab = np.asarray(labels, dtype=object)
     pos = {g: j for j, g in enumerate(names)}
     look = np.frompyfunc(lambda x: pos.get(x, -1) if _label_ok(x) else -1, 1, 1)
@@ -123,6 +153,15 @@ def _label_index(labels: np.ndarray, names: Sequence[str]) -> np.ndarray:
 
 
 def _dummies_from_index(idx: np.ndarray, G: int) -> np.ndarray:
+    """업종 번호 → ``(N, G)`` 0/1 더미. 번호가 음수인 행은 전부 0.
+
+    Args:
+        idx: ``(N,)`` 업종 번호(-1 = 업종 없음).
+        G: 업종 수.
+
+    Returns:
+        ``(N, G)`` 더미 행렬.
+    """
     D = np.zeros((idx.shape[0], G))
     rows = np.flatnonzero(idx >= 0)
     D[rows, idx[rows]] = 1.0
@@ -130,6 +169,15 @@ def _dummies_from_index(idx: np.ndarray, G: int) -> np.ndarray:
 
 
 def _dummies(labels: np.ndarray, names: Sequence[str]) -> np.ndarray:
+    """업종 라벨 → ``names`` 순서의 ``(N, G)`` 0/1 더미.
+
+    Args:
+        labels: ``(N,)`` 업종 라벨.
+        names: 업종 이름 목록(더미 열 순서).
+
+    Returns:
+        ``(N, len(names))`` 더미 행렬.
+    """
     return _dummies_from_index(_label_index(labels, names), len(names))
 
 
@@ -138,6 +186,15 @@ def industry_dummies(labels: np.ndarray) -> tuple[np.ndarray, list[str]]:
 
     라벨이 문자열이 아니거나 빈 문자열(``None``·NaN·``""``)이면 그 행은 전부 0 이다 —
     :func:`cross_section_regression` 이 업종 없는 행을 뺀다.
+
+    Args:
+        labels: ``(N,)`` 업종 라벨.
+
+    Returns:
+        ``(D, names)`` — ``D`` 는 ``(N, G)`` 더미, ``names`` 는 정렬된 업종 이름 G 개.
+
+    Raises:
+        ValueError: ``labels`` 가 1차원이 아닐 때.
     """
     lab = np.asarray(labels, dtype=object)
     if lab.ndim != 1:
@@ -150,6 +207,18 @@ def industry_dummies(labels: np.ndarray) -> tuple[np.ndarray, list[str]]:
 
 
 def _as_2d(a: np.ndarray | None, n: int) -> np.ndarray:
+    """노출을 ``(n, k)`` 2차원으로 맞춘다. ``None`` 이면 ``(n, 0)``.
+
+    Args:
+        a: ``(n,)`` 또는 ``(n, k)`` 노출, 또는 None.
+        n: 기대 행 수.
+
+    Returns:
+        ``(n, k)`` ``float64`` 배열.
+
+    Raises:
+        ValueError: 행 수가 ``n`` 이 아닐 때.
+    """
     if a is None:
         return np.zeros((n, 0))
     a = np.asarray(a, dtype=np.float64)
@@ -189,6 +258,9 @@ def cross_section_regression(
     Returns:
         ``(f, u)`` — ``f`` 는 ``(1+G+S,)`` ``[market, 업종…, 스타일…]``, ``u`` 는 ``(N,)`` 잔차
         (유효 행 밖은 NaN).
+
+    Raises:
+        ValueError: ``w``·``cap`` 길이가 ``r`` 과 다를 때.
     """
     r = np.asarray(r, dtype=np.float64)
     n = r.shape[0]
@@ -254,7 +326,22 @@ class FactorReturns:
     names: list[str]
 
 
-def _style_items(X_style: Mapping[str, np.ndarray] | None, shape: tuple[int, int]):
+def _style_items(
+    X_style: Mapping[str, np.ndarray] | None, shape: tuple[int, int]
+) -> tuple[list[str], np.ndarray]:
+    """스타일 dict → 이름 목록과 ``(S, N, T)`` 쌓은 패널.
+
+    Args:
+        X_style: 스타일 이름 → ``(N, T)`` 노출 패널. ``None``·빈 dict = 스타일 없음.
+        shape: 기대 패널 모양 ``(N, T)``.
+
+    Returns:
+        ``(names, arr)`` — 스타일 이름 S 개와 ``(S, N, T)`` 패널(스타일 없으면
+        ``([], (0, N, T) 영배열)``).
+
+    Raises:
+        ValueError: 스타일 이름이 ``market`` 과 겹치거나 패널 모양이 ``shape`` 와 다를 때.
+    """
     if not X_style:
         return [], np.zeros((0,) + shape)
     names = [str(k) for k in X_style]
@@ -267,6 +354,18 @@ def _style_items(X_style: Mapping[str, np.ndarray] | None, shape: tuple[int, int
 
 
 def _labels_2d(ind_labels: np.ndarray | None, shape: tuple[int, int]) -> np.ndarray | None:
+    """업종 라벨을 ``(N, T)`` 시점별 패널로 맞춘다. ``(N,)`` 고정 라벨은 T 열로 복제한다.
+
+    Args:
+        ind_labels: ``(N,)`` 또는 ``(N, T)`` 업종 라벨, 또는 None.
+        shape: 기대 패널 모양 ``(N, T)``.
+
+    Returns:
+        ``(N, T)`` object 라벨 패널, ``ind_labels`` 가 None 이면 None.
+
+    Raises:
+        ValueError: 길이·모양이 ``shape`` 와 맞지 않을 때.
+    """
     if ind_labels is None:
         return None
     lab = np.asarray(ind_labels, dtype=object)
@@ -298,6 +397,12 @@ def factor_returns(
             업종 이름은 들어온 라벨 전체의 정렬된 합집합.
         cap: ``(N, T)`` 시총. 회귀 가중 = √cap, 업종 제약 가중 = cap.
         mask: ``(N, T)`` bool 유니버스(``None`` = 전부 참). ``t-1`` 열로 ``t`` 회귀 행을 고른다.
+
+    Returns:
+        :class:`FactorReturns` — ``f`` ``(T, K)``·``u`` ``(N, T)``·팩터 이름.
+
+    Raises:
+        ValueError: ``R`` 이 2차원이 아니거나 ``cap``·``mask`` 모양이 ``R`` 과 다를 때.
     """
     R = np.asarray(R, dtype=np.float64)
     if R.ndim != 2:
@@ -334,6 +439,18 @@ def factor_returns(
 
 
 def _ewma_weights(T: int, half_life: float) -> np.ndarray:
+    """길이 T 의 지수가중 ``0.5^((T-1-t)/half_life)`` — 마지막 관측 가중이 1.
+
+    Args:
+        T: 관측 수.
+        half_life: 반감기(관측 수 단위).
+
+    Returns:
+        ``(T,)`` 가중 배열.
+
+    Raises:
+        ValueError: ``half_life`` 가 양수가 아닐 때.
+    """
     if not half_life > 0:
         raise ValueError("half_life 는 양수여야 한다")
     lam = 0.5 ** (1.0 / half_life)
@@ -349,6 +466,17 @@ def ewma_cov(F: np.ndarray, *, half_life: float, nw_lags: int = 0) -> np.ndarray
 
     결측(NaN — 예: 첫 행, 유효 종목이 없던 날의 업종)은 쌍별로 뺀다: 각 원소의 분모는 두 팩터가
     함께 관측된 쌍의 가중 합이다. 함께 관측된 적이 없는 쌍은 NaN.
+
+    Args:
+        F: ``(T, K)`` 팩터 수익.
+        half_life: 지수가중 반감기(일).
+        nw_lags: Newey-West 시차 수 L. 0 이면 보정 없음.
+
+    Returns:
+        ``(K, K)`` 대칭 공분산(일 단위).
+
+    Raises:
+        ValueError: ``F`` 가 2차원이 아니거나 ``nw_lags`` 가 음수일 때.
     """
     F = np.asarray(F, dtype=np.float64)
     if F.ndim != 2:
@@ -366,6 +494,14 @@ def ewma_cov(F: np.ndarray, *, half_life: float, nw_lags: int = 0) -> np.ndarray
     A = np.where(M > 0, F - mu, 0.0)
 
     def gamma(lag: int) -> np.ndarray:
+        """시차 ``lag`` 의 쌍별 가중 자기공분산 ``Γ_lag``.
+
+        Args:
+            lag: 시차(0 이상).
+
+        Returns:
+            ``(K, K)`` 행렬. ``lag >= T`` 면 영행렬, 함께 관측된 적 없는 쌍은 NaN.
+        """
         if lag >= T:
             return np.zeros((F.shape[1], F.shape[1]))
         wl = wt[lag:, None]
@@ -398,6 +534,20 @@ def specific_var(
       한 그룹, NaN 인 종목은 전체 평균을 사전값으로 쓴다.
     - 관측 수 ≥ ``half_life``: ``(1−shrink)·σ²_i + shrink·사전값``. 미만: 사전값.
     - 사전값을 만들 종목이 하나도 없으면 전부 NaN.
+
+    Args:
+        U: ``(N, T)`` 특이수익.
+        half_life: EWMA 반감기(일). 수축 자격의 최소 관측 수로도 쓴다.
+        shrink: 사전값 쪽 수축 비율(``[0, 1]``).
+        size: ``(N,)`` 규모 값(예: log 시총). ``None`` 이면 한 그룹.
+        n_groups: 규모 분위 그룹 수.
+
+    Returns:
+        ``(N,)`` 특이분산(일 단위).
+
+    Raises:
+        ValueError: ``U`` 가 2차원이 아니거나, ``shrink`` 가 ``[0, 1]`` 밖이거나, ``size``
+            길이가 종목 수와 다를 때.
     """
     U = np.asarray(U, dtype=np.float64)
     if U.ndim != 2:
@@ -440,7 +590,18 @@ def specific_var(
 
 def _shrink_to_size_groups(raw: np.ndarray, qual: np.ndarray, size: np.ndarray, shrink: float,
                            n_groups: int) -> np.ndarray:
-    """:func:`specific_var` 의 사전값·수축 단계만(한 날짜). ``qual`` 이 비면 전부 NaN."""
+    """:func:`specific_var` 의 사전값·수축 단계만(한 날짜). ``qual`` 이 비면 전부 NaN.
+
+    Args:
+        raw: ``(N,)`` EWMA 특이분산.
+        qual: ``(N,)`` bool — 관측 수가 충분하고 ``raw`` 가 유한한 종목.
+        size: ``(N,)`` 규모 값. NaN 인 종목은 전체 평균을 사전값으로 쓴다.
+        shrink: 사전값 쪽 수축 비율.
+        n_groups: 규모 분위 그룹 수.
+
+    Returns:
+        ``(N,)`` 수축된 특이분산.
+    """
     N = raw.shape[0]
     out = np.full(N, np.nan)
     if not qual.any():
@@ -476,6 +637,20 @@ def specific_var_history(
     ``specific_var(U[:, :t+1], size=size[:, t])`` 와 부동소수 반올림 안에서 같다
     (테스트가 1e-12 로 대조).
     ``size`` 는 ``(N, T)`` 패널(``None`` = 한 그룹). :func:`specific_vra` 의 하루 앞 예측에 쓴다.
+
+    Args:
+        U: ``(N, T)`` 특이수익.
+        half_life: EWMA 반감기(일). 수축 자격의 최소 관측 수로도 쓴다.
+        shrink: 사전값 쪽 수축 비율(``[0, 1]``).
+        size: ``(N, T)`` 날짜별 규모 패널. ``None`` 이면 한 그룹.
+        n_groups: 규모 분위 그룹 수.
+
+    Returns:
+        ``(N, T)`` 날짜별 특이분산 예측.
+
+    Raises:
+        ValueError: ``U`` 가 2차원이 아니거나, ``shrink`` 가 ``[0, 1]`` 밖이거나, ``size``
+            모양이 ``U`` 와 다르거나, ``half_life`` 가 양수가 아닐 때.
     """
     U = np.asarray(U, dtype=np.float64)
     if U.ndim != 2:
@@ -531,6 +706,12 @@ def specific_vra(
             열 ``t-1`` 로 ``t`` 를 표준화한다.
         weight: ``(N, T)`` 횡단면 가중(음수·NaN 은 뺀다). 열 ``t-1`` 을 쓴다.
         half_life: ``B_t²`` 지수가중 반감기(일).
+
+    Returns:
+        승수 ``λ_S²``. ``T < 2`` 이거나 ``B_t`` 를 낼 날이 없으면 NaN.
+
+    Raises:
+        ValueError: ``U``·``D_hist``·``weight`` 가 같은 2차원 패널이 아닐 때.
     """
     U = np.asarray(U, dtype=np.float64)
     Dh = np.asarray(D_hist, dtype=np.float64)
@@ -575,6 +756,11 @@ class RiskModel:
     D: np.ndarray
 
     def __post_init__(self) -> None:
+        """구성 요소의 모양이 서로 맞는지 확인한다.
+
+        Raises:
+            ValueError: ``X``·``F``·``D``·``names``·``codes`` 모양이 맞지 않을 때.
+        """
         N, K = self.X.shape
         if self.F.shape != (K, K) or self.D.shape != (N,) or len(self.names) != K:
             raise ValueError("RiskModel 모양 불일치: X(N,K)·F(K,K)·D(N,)·names(K)")
@@ -582,17 +768,39 @@ class RiskModel:
             raise ValueError("codes 길이가 X 행 수와 다르다")
 
     def cov(self) -> np.ndarray:
-        """``(N, N)`` 공분산. 종목이 많으면 크다 — :meth:`var` 는 이걸 만들지 않는다."""
+        """``(N, N)`` 공분산. 종목이 많으면 크다 — :meth:`var` 는 이걸 만들지 않는다.
+
+        Returns:
+            ``(N, N)`` 공분산 ``X F Xᵀ + diag(D)``.
+        """
         return self.X @ self.F @ self.X.T + np.diag(self.D)
 
     def _w(self, w: np.ndarray) -> np.ndarray:
+        """비중을 ``float64`` 로 바꾸고 길이를 확인한다.
+
+        Args:
+            w: ``(N,)`` 포트 비중.
+
+        Returns:
+            ``(N,)`` ``float64`` 비중.
+
+        Raises:
+            ValueError: ``w`` 길이가 종목 수와 다를 때.
+        """
         w = np.asarray(w, dtype=np.float64)
         if w.shape != self.D.shape:
             raise ValueError("w 길이가 종목 수와 다르다")
         return w
 
     def var(self, w: np.ndarray) -> float:
-        """포트 분산 ``wᵀΣw = (Xᵀw)ᵀ F (Xᵀw) + Σ w_i² D_i``."""
+        """포트 분산 ``wᵀΣw = (Xᵀw)ᵀ F (Xᵀw) + Σ w_i² D_i``.
+
+        Args:
+            w: ``(N,)`` 포트 비중.
+
+        Returns:
+            포트 분산(일 단위).
+        """
         w = self._w(w)
         y = self.X.T @ w
         return float(y @ self.F @ y + (w * w) @ self.D)
@@ -602,6 +810,12 @@ class RiskModel:
 
         ``by_factor[k] = y_k (F y)_k`` (``y = Xᵀw``), 합이 ``factor_var`` 다.
         팩터 간 상관 때문에 음수일 수 있다.
+
+        Args:
+            w: ``(N,)`` 포트 비중.
+
+        Returns:
+            ``{"factor_var": float, "specific_var": float, "by_factor": {이름: float}}``.
         """
         w = self._w(w)
         y = self.X.T @ w
@@ -649,6 +863,27 @@ def build_risk_model(
     규모 = 날짜별 log 시총)의 하루 앞 예측으로 표준화한 특이수익의 시총가중 횡단면 바이어스를
     반감기 ``spec_vra_half_life`` 로 평균한 값이다(:func:`specific_vra`).
     ``X``·``F`` 는 바뀌지 않는다.
+
+    Args:
+        R: ``(N, T)`` 수익 패널.
+        X_style: 스타일 이름 → ``(N, T)`` 표준화된 노출 패널. ``None``·빈 dict = 스타일 없음.
+        ind_labels: ``(N,)`` 또는 ``(N, T)`` 업종 라벨(``None`` = 업종 없음).
+        cap: ``(N, T)`` 시총.
+        mask: ``(N, T)`` bool 유니버스(``None`` = 전부 참).
+        asof_index: 마지막으로 쓸 열 번호.
+        codes: 길이 N 종목 라벨. ``None`` 이면 행 번호.
+        cov_half_life: 팩터 공분산 EWMA 반감기(일).
+        spec_half_life: 특이분산 EWMA 반감기(일).
+        nw_lags: 팩터 공분산 Newey-West 시차 수.
+        spec_shrink: 특이분산 수축 비율.
+        n_groups: 특이분산 규모 그룹 수.
+        spec_vra_half_life: 특이위험 VRA 반감기(일). ``None`` 이면 끈다.
+
+    Returns:
+        asof 에 유효한 종목만 담은 :class:`RiskModel`.
+
+    Raises:
+        ValueError: ``asof_index`` 가 ``[0, T)`` 밖이거나 ``codes`` 길이가 종목 수와 다를 때.
     """
     R = np.asarray(R, dtype=np.float64)
     N, T = R.shape
@@ -721,8 +956,17 @@ def bias_statistic(
     (한 칸씩)마다 한 값. 창 안 유한 z 가 2개 미만이면 그 창은 뺀다. ``pred_sd`` 가 0 이하이면
     그 관측은 NaN.
 
+    Args:
+        pred_sd: ``(T,)`` 또는 ``(P, T)`` 예측 표준편차.
+        realized: ``pred_sd`` 와 같은 모양의 실현 수익.
+        window: 이동 창 길이(2 이상). ``None`` 이면 전 기간 한 창.
+
     Returns:
         ``{mean, q05, q95, n}`` — 모든 (포트, 창) 바이어스 값의 평균·5%·95% 분위와 개수. 숫자만.
+
+    Raises:
+        ValueError: ``pred_sd``·``realized`` 모양이 다르거나 1·2차원이 아니거나,
+            ``window`` 가 2 미만일 때.
     """
     p = np.asarray(pred_sd, dtype=np.float64)
     r = np.asarray(realized, dtype=np.float64)

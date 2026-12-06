@@ -31,7 +31,14 @@ SDIST_ALLOWED = frozenset(
 
 
 def versions(root: Path = ROOT) -> dict[str, list[str]]:
-    """자리별로 적힌 버전 목록. README 는 설치 줄이 두 개라 목록이다."""
+    """자리별로 적힌 버전 목록. README 는 설치 줄이 두 개라 목록이다.
+
+    Args:
+        root: 레포 루트.
+
+    Returns:
+        자리 이름 → 그 자리에서 찾은 버전 문자열 목록.
+    """
     out: dict[str, list[str]] = {}
     pyproject = tomllib.loads((root / "pyproject.toml").read_text())
     out["pyproject.toml"] = [pyproject["project"]["version"]]
@@ -47,6 +54,14 @@ def versions(root: Path = ROOT) -> dict[str, list[str]]:
 
 
 def check_versions(root: Path = ROOT) -> list[str]:
+    """네 자리 버전이 pyproject 버전과 같은지 대조한다.
+
+    Args:
+        root: 레포 루트.
+
+    Returns:
+        어긋난 곳마다 한 줄씩의 오류 메시지 목록. 없으면 빈 목록.
+    """
     found = versions(root)
     expected = found["pyproject.toml"][0]
     errors = []
@@ -58,11 +73,28 @@ def check_versions(root: Path = ROOT) -> list[str]:
 
 
 def check_tag(tag: str, root: Path = ROOT) -> list[str]:
+    """태그가 ``v<pyproject 버전>`` 인지 본다.
+
+    Args:
+        tag: 푸시된 태그 이름.
+        root: 레포 루트.
+
+    Returns:
+        어긋나면 오류 한 줄, 맞으면 빈 목록.
+    """
     expected = versions(root)["pyproject.toml"][0]
     return [] if tag == f"v{expected}" else [f"태그 {tag} != v{expected} (pyproject)"]
 
 
 def check_sdist(path: Path) -> list[str]:
+    """sdist 최상위 항목이 :data:`SDIST_ALLOWED` 안에만 있는지 본다.
+
+    Args:
+        path: 빌드된 sdist ``.tar.gz`` 경로.
+
+    Returns:
+        허용 밖 항목마다 한 줄씩의 오류 메시지 목록.
+    """
     with tarfile.open(path) as tf:
         names = tf.getnames()
     tops = {n.split("/", 2)[1] for n in names if n.count("/") >= 1 and n.split("/", 2)[1]}
@@ -70,6 +102,14 @@ def check_sdist(path: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI 진입점 — 검사를 돌리고 문제를 한 줄씩 찍는다.
+
+    Args:
+        argv: 명령행 인자. ``None`` 이면 ``sys.argv``.
+
+    Returns:
+        종료 코드. 문제가 있으면 1, 없으면 0.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tag", help="푸시된 태그 이름 (예: v0.9.0)")
     ap.add_argument("--sdist", type=Path, help="빌드된 sdist .tar.gz")

@@ -42,19 +42,44 @@ _FINGERPRINT_HEX = 16
 
 
 def ledger_path(label: str, *, logs_dir: Path | str) -> Path:
-    """``<logs_dir>/<label>/TRIALS.jsonl`` 경로 (파일이 없어도 경로만 반환)."""
+    """``<logs_dir>/<label>/TRIALS.jsonl`` 경로 (파일이 없어도 경로만 반환).
+
+    Args:
+        label: 알파 라벨(하위 폴더 이름).
+        logs_dir: 원장을 쌓을 루트 폴더.
+
+    Returns:
+        원장 파일 경로.
+    """
     return Path(logs_dir) / label / LEDGER_NAME
 
 
 def config_fingerprint(config: dict) -> str:
-    """config 의 안정적 지문(sha1 앞 16자). 키 순서에 흔들리지 않게 정규화한다."""
+    """config 의 안정적 지문(sha1 앞 16자). 키 순서에 흔들리지 않게 정규화한다.
+
+    Args:
+        config: 지문을 낼 config dict.
+
+    Returns:
+        16자 16진 문자열 지문.
+    """
     payload = json.dumps(config, sort_keys=True, default=str, ensure_ascii=False)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:_FINGERPRINT_HEX]
 
 
 def record_trial(label: str, config: dict, *, logs_dir: Path | str,
                  note: str | None = None) -> str:
-    """config 를 원장에 append 하고 지문을 반환. 같은 지문이 이미 있으면 다시 안 적는다."""
+    """config 를 원장에 append 하고 지문을 반환. 같은 지문이 이미 있으면 다시 안 적는다.
+
+    Args:
+        label: 알파 라벨.
+        config: 기록할 config dict.
+        logs_dir: 원장 루트 폴더.
+        note: 함께 적을 메모.
+
+    Returns:
+        config 지문.
+    """
     return record_trials(label, [config], logs_dir=logs_dir, note=note)[0]
 
 
@@ -65,7 +90,17 @@ def record_trials(
     logs_dir: Path | str,
     note: str | None = None,
 ) -> list[str]:
-    """여러 config 를 원장에 한 번에 append 하고 각 지문 목록을 순서대로 반환한다."""
+    """여러 config 를 원장에 한 번에 append 하고 각 지문 목록을 순서대로 반환한다.
+
+    Args:
+        label: 알파 라벨.
+        configs: 기록할 config dict 들.
+        logs_dir: 원장 루트 폴더.
+        note: 새로 적는 행에 붙일 메모.
+
+    Returns:
+        ``configs`` 순서의 지문 목록(이미 있던 지문 포함).
+    """
     if not configs:
         return []
     path = ledger_path(label, logs_dir=logs_dir)
@@ -93,6 +128,14 @@ def record_trials(
 
 
 def _fingerprints(path: Path) -> set[str]:
+    """원장에 적힌 지문 집합. 손상된 줄은 건너뛴다.
+
+    Args:
+        path: 원장 파일 경로.
+
+    Returns:
+        지문 집합. 원장이 없으면 빈 집합.
+    """
     if not path.exists():
         return set()
     out: set[str] = set()
@@ -108,7 +151,15 @@ def _fingerprints(path: Path) -> set[str]:
 
 
 def count_trials(label: str, *, logs_dir: Path | str) -> int:
-    """이 알파에 기록된 **서로 다른** config 수. 원장이 없으면 0."""
+    """이 알파에 기록된 **서로 다른** config 수. 원장이 없으면 0.
+
+    Args:
+        label: 알파 라벨.
+        logs_dir: 원장 루트 폴더.
+
+    Returns:
+        서로 다른 지문 수.
+    """
     return len(_fingerprints(ledger_path(label, logs_dir=logs_dir)))
 
 
@@ -117,6 +168,13 @@ def read_trials(label: str, *, logs_dir: Path | str) -> list[TrialRow]:
 
     줄 모양은 :func:`record_trials` 가 쓰는 :class:`~.schemas.TrialRow` 다. 읽을 때 모양을
     검사하지는 않는다 — JSON 으로 못 읽는 줄만 건너뛴다.
+
+    Args:
+        label: 알파 라벨.
+        logs_dir: 원장 루트 폴더.
+
+    Returns:
+        원장 행(:class:`~.schemas.TrialRow`) 목록. 원장이 없으면 빈 목록.
     """
     path = ledger_path(label, logs_dir=logs_dir)
     if not path.exists():

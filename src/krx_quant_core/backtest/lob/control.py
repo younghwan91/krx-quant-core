@@ -22,11 +22,19 @@ class DecisionBook(Protocol):
     """한 에피소드(종목·날)의 결정 행. 세 배열 길이가 같고 ``secs`` 는 오름차순."""
 
     @property
-    def secs(self) -> NDArray[np.integer]: ...  # 결정 초
+    def secs(self) -> NDArray[np.integer]:
+        """결정 초(오름차순)."""
+        ...  # 결정 초
+
     @property
-    def buy(self) -> NDArray[np.floating]: ...  # 그 행에서 사면 체결가(다음 초 매도1호가)
+    def buy(self) -> NDArray[np.floating]:
+        """행마다 매수 체결가(다음 초 매도1호가)."""
+        ...  # 그 행에서 사면 체결가(다음 초 매도1호가)
+
     @property
-    def sell(self) -> NDArray[np.floating]: ...  # 그 행에서 팔면 체결가(다음 초 매수1호가)
+    def sell(self) -> NDArray[np.floating]:
+        """행마다 매도 체결가(다음 초 매수1호가)."""
+        ...  # 그 행에서 팔면 체결가(다음 초 매수1호가)
 
 
 def random_entry_control(
@@ -49,6 +57,12 @@ def random_entry_control(
         books: 키 → :class:`DecisionBook`.
         cost: 왕복 비용률(:func:`krx_quant_core.costs.round_trip_cost`).
         rng: ``Generator`` 또는 시드(원본 82).
+
+    Returns:
+        거래별 대조 순수익 float64 배열. 후보가 없는 거래는 nan.
+
+    Raises:
+        ValueError: ``keys`` 와 ``holds`` 길이가 다를 때.
     """
     if len(keys) != len(holds):
         raise ValueError("keys and holds must have the same length")

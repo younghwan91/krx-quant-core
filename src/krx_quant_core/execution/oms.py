@@ -74,6 +74,12 @@ class InstanceLock:
     ``InstanceLock`` 객체 두 개가 같은 경로를 잡으면 충돌한다. 프로세스가 죽으면 커널이
     잠금을 풀어 주므로 낡은 잠금 파일이 재기동을 막지 않는다. 파일 안의 pid 는 사람이
     "누가 잡고 있나"를 볼 때 쓰는 참고값일 뿐 판정에 쓰지 않는다.
+
+    Attributes:
+        path: 잠금 파일 경로.
+
+    Args:
+        path: 잠금 파일 경로(없으면 만든다).
     """
 
     def __init__(self, path: Path | str) -> None:
@@ -81,6 +87,14 @@ class InstanceLock:
         self._fd: int | None = None
 
     def acquire(self) -> InstanceLock:
+        """잠금을 잡고 파일에 pid 를 적는다. 이미 잡고 있으면 그대로 돌려준다.
+
+        Returns:
+            자기 자신.
+
+        Raises:
+            AlreadyRunning: 다른 인스턴스가 이미 잠금을 잡고 있을 때.
+        """
         if self._fd is not None:
             return self
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +124,11 @@ class InstanceLock:
             os.close(fd)
 
     def __enter__(self) -> InstanceLock:
+        """잠금을 잡는다(:meth:`acquire`).
+
+        Returns:
+            자기 자신.
+        """
         return self.acquire()
 
     def __exit__(
@@ -118,12 +137,25 @@ class InstanceLock:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
+        """잠금을 푼다(:meth:`release`). 예외는 삼키지 않는다.
+
+        Args:
+            exc_type: 블록 안에서 난 예외 타입.
+            exc: 블록 안에서 난 예외.
+            tb: 그 예외의 traceback.
+        """
         self.release()
 
 
 @dataclass(frozen=True)
 class ReconcileReport:
-    """장부 vs 브로커 보유 차이. 수량은 주 단위, ``qty_mismatch`` 값은 ``(장부, 브로커)``."""
+    """장부 vs 브로커 보유 차이. 수량은 주 단위, ``qty_mismatch`` 값은 ``(장부, 브로커)``.
+
+    Attributes:
+        only_book: 장부에만 있는 종목 → 수량.
+        only_broker: 브로커에만 있는 종목 → 수량.
+        qty_mismatch: 양쪽에 있지만 수량이 다른 종목 → ``(장부, 브로커)``.
+    """
 
     only_book: dict[str, int]
     only_broker: dict[str, int]
@@ -131,12 +163,22 @@ class ReconcileReport:
 
     @property
     def ok(self) -> bool:
+        """차이가 하나도 없는가.
+
+        Returns:
+            세 표가 모두 비었으면 True.
+        """
         return not (self.only_book or self.only_broker or self.qty_mismatch)
 
 
 @dataclass
 class ManagedResult:
-    """브로커 결과 + 매니저가 매긴 상태."""
+    """브로커 결과 + 매니저가 매긴 상태.
+
+    Attributes:
+        result: 브로커(또는 매니저가 만든) 주문 결과.
+        status: 매니저가 매긴 주문 상태.
+    """
 
     result: OrderResult
     status: OrderStatus
@@ -148,6 +190,12 @@ def _is_unknown(result: OrderResult) -> bool:
     ``KiwoomBroker`` 는 예외를 던지지 않는다. 타임아웃·응답 파싱 실패도
     ``submitted=True, return_code=None`` 결과로 돌려주므로, 이 모양을 거부로 읽으면
     "안 나간 주문"으로 오인해 재시도·한도 미차감 사고가 난다.
+
+    Args:
+        result: 판정할 주문 결과.
+
+    Returns:
+        막히지 않은 실제 제출인데 ``return_code`` 가 없으면 True.
     """
     return (
         not result.blocked
@@ -158,6 +206,14 @@ def _is_unknown(result: OrderResult) -> bool:
 
 
 def _status_of(result: OrderResult) -> OrderStatus:
+    """신규 주문 결과에 상태를 매긴다(BLOCKED → UNKNOWN → SUBMITTED → REJECTED 순).
+
+    Args:
+        result: 주문 결과.
+
+    Returns:
+        주문 상태.
+    """
     if result.blocked:
         return OrderStatus.BLOCKED
     if _is_unknown(result):
@@ -203,6 +259,29 @@ class OrderManager:
       (청산은 막지 않는다는 원칙과 충돌 — AUDIT_MASTER H5). 켜기 전에 재시작 때 이전 세션의
       주문번호를 :attr:`own_orders` 에 되살려야 한다 — 비어 있으면 재시작 전에 걸어 둔 내
       매도를 예약하지 못해 같은 포지션을 두 번 청산 주문할 수 있다.
+
+    Attributes:
+        broker: 주문을 낼 브로커.
+        guard: 매수(와 ``guard_sells`` 면 청산) 안전 가드.
+        book: 체결을 반영할 포지션 장부.
+        kill: 킬스위치. None 이면 킬 판정·기록을 건너뛴다.
+        own_orders: 이 매니저가 낸 주문번호(정규화).
+        foreign_fills: 다른 주체의 체결(장부·킬에 반영 안 함).
+        unmatched_fills: 장부가 적용하지 못한 체결.
+
+    Args:
+        broker: 주문을 낼 브로커.
+        guard: 주문 안전 가드.
+        book: 포지션 장부.
+        kill: 킬스위치. None 이면 쓰지 않는다.
+        clock: 현재 시각 함수(킬 날짜·로그 시각).
+        order_log: 주문 로그 JSONL 경로. None 이면 기록하지 않는다.
+        own_orders_only: 내 주문번호의 체결만 반영할지.
+        preorder_holdings_check: 매수 직전 잔고조회로 보유 종목 매수를 막을지.
+        guard_sells: 청산에도 가드·횟수 상한을 적용할지.
+        count_rejected: 가드 통과 시점에 횟수를 셀지(거부돼도 센다).
+        loss_eps: 손실 판정 임계값(``cum < -loss_eps`` 이면 손실).
+        exit_reserve_own_only: 보유를 장부로 셀 때 청산 예약에서 내 매도 잔량만 뺄지.
     """
 
     def __init__(
@@ -248,6 +327,11 @@ class OrderManager:
 
     @property
     def _dry_run(self) -> bool:
+        """브로커가 dry-run 모드인가(``dry_run`` 속성이 없으면 False).
+
+        Returns:
+            브로커의 ``dry_run`` 값.
+        """
         return bool(getattr(self.broker, "dry_run", False))
 
     # ----- 주문 --------------------------------------------------------------
@@ -258,6 +342,15 @@ class OrderManager:
         브로커 호출이 예외를 던지거나 ``return_code`` 없는 제출 결과면 ``UNKNOWN`` 으로
         기록하고 돌려준다(데몬을 죽이지 않는다). 주문이 실제로 나갔는지 알 수 없으므로
         횟수는 **보수적으로 센다**. UNKNOWN 은 재시도 금지 — 미체결·잔고로 확인한다.
+
+        Args:
+            code: 종목코드.
+            qty: 매수 수량(주).
+            price: 지정가(원).
+            ref_price: 가격 밴드 판정의 참조가.
+
+        Returns:
+            브로커 결과와 매니저가 매긴 상태.
         """
         intent = OrderIntent(side="buy", code=code, qty=qty, price=price)
         if self.kill is not None:
@@ -284,7 +377,14 @@ class OrderManager:
         return self._finish(result, track=True)
 
     def _holdings_reason(self, intent: OrderIntent) -> str | None:
-        """매수 직전 잔고조회 → 보유 종목 매수 차단 병합. 조회 실패는 fail-closed(거부)."""
+        """매수 직전 잔고조회 → 보유 종목 매수 차단 병합. 조회 실패는 fail-closed(거부).
+
+        Args:
+            intent: 낼 매수 주문.
+
+        Returns:
+            차단 사유(조회 실패 포함). 통과면 None.
+        """
         try:
             held = list(self.broker.holdings().keys())
         except Exception as e:
@@ -308,6 +408,15 @@ class OrderManager:
 
         ``ref_price`` 는 매수와 호출 모양을 맞추려고 받을 뿐 판정에 쓰지 않는다 — 급락 중
         청산 지정가가 밴드 밖이라고 막히면 안 된다.
+
+        Args:
+            code: 종목코드.
+            qty: 매도 수량(주).
+            price: 지정가(원).
+            ref_price: ``guard_sells`` 일 때만 가드 판정에 쓰는 참조가.
+
+        Returns:
+            브로커 결과와 매니저가 매긴 상태.
         """
         intent = OrderIntent(side="sell", code=code, qty=qty, price=price)
         if self._guard_sells:
@@ -343,6 +452,13 @@ class OrderManager:
         """미체결 취소. 킬·가드와 무관(취소는 위험을 줄이는 쪽).
 
         예외·``return_code`` 없음은 UNKNOWN(취소가 먹혔는지 모름 — 미체결로 확인).
+
+        Args:
+            ord_no: 취소할 원주문번호.
+            intent: 원주문의 intent.
+
+        Returns:
+            브로커 결과와 매니저가 매긴 상태.
         """
         try:
             result = self.broker.cancel(ord_no, intent)
@@ -378,6 +494,9 @@ class OrderManager:
         닫히는 조각에서 ``record_trade`` 한 번 — 승패는 그 포지션의 분할 손익 **합계**로
         가른다. 조각마다 한 거래로 세면 3분할 손절 한 번이 연속손절 3회가 된다.
         ``record_trade`` 도 손익을 더하므로 마지막 조각 손익만 넘긴다(이중 합산 방지).
+
+        Returns:
+            이번에 장부 반영 대상이 된 내 체결. 조회 실패면 빈 목록.
         """
         try:
             polled = self.broker.poll_fills()
@@ -431,7 +550,11 @@ class OrderManager:
         return fills
 
     def reconcile(self) -> ReconcileReport:
-        """장부 vs 브로커 보유. **고치지 않고 보고만 한다.**"""
+        """장부 vs 브로커 보유. **고치지 않고 보고만 한다.**
+
+        Returns:
+            장부와 브로커 보유의 차이.
+        """
         book = {c: h.qty for c, h in self.book.positions().items()}
         broker = {c: h.qty for c, h in self.broker.holdings().items() if h.qty > 0}
         return ReconcileReport(
@@ -449,6 +572,12 @@ class OrderManager:
 
         ``None`` 이면 보유 검사를 건너뛴다 — 잔고 조회가 실패했다고 청산을 막으면
         포지션이 무감시로 남는다. 실제 초과 매도는 브로커(증권사)가 보유 부족으로 거부한다.
+
+        Args:
+            code: 종목코드.
+
+        Returns:
+            청산 한도용 보유 수량. 브로커 조회 실패면 None.
         """
         pos = self.book.position(code)
         if pos is not None:
@@ -464,6 +593,13 @@ class OrderManager:
         """브로커에 걸린 이 종목 매도 잔량. 조회 실패면 0(예약 없이 내보낸다 — 이유는 위와 같다).
 
         ``own_only`` 면 :attr:`own_orders` 에 있는 주문의 잔량만 센다.
+
+        Args:
+            code: 종목코드.
+            own_only: 내 주문번호(:attr:`own_orders`)의 잔량만 셀지.
+
+        Returns:
+            미체결 매도 잔량 합(주). 조회 실패면 0.
         """
         try:
             return sum(
@@ -478,6 +614,14 @@ class OrderManager:
             return 0
 
     def _fill_row(self, fill: Fill) -> FillLogRow:
+        """체결 1건을 주문 로그 행으로 만든다.
+
+        Args:
+            fill: 체결.
+
+        Returns:
+            로그 행(dict).
+        """
         return {
             "ts": self._clock().isoformat(sep=" ", timespec="seconds"),
             "ord_no": fill.ord_no,
@@ -491,6 +635,13 @@ class OrderManager:
     def _log_failure(
         self, event: Literal["holdings_failed", "open_orders_failed"], code: str, exc: Exception
     ) -> None:
+        """조회 실패를 주문 로그에 남긴다.
+
+        Args:
+            event: 로그 이벤트 이름(예: ``holdings_failed``).
+            code: 종목코드.
+            exc: 조회 중 난 예외.
+        """
         self._log_row(
             {
                 "ts": self._clock().isoformat(sep=" ", timespec="seconds"),
@@ -501,6 +652,15 @@ class OrderManager:
         )
 
     def _blocked(self, intent: OrderIntent, reason: str) -> OrderResult:
+        """매니저가 막은 주문의 결과를 만든다.
+
+        Args:
+            intent: 막힌 주문.
+            reason: 차단 사유.
+
+        Returns:
+            ``blocked=True`` 인 결과.
+        """
         return OrderResult(
             intent=intent,
             dry_run=self._dry_run,
@@ -510,6 +670,15 @@ class OrderManager:
         )
 
     def _errored(self, intent: OrderIntent, exc: Exception) -> OrderResult:
+        """브로커 호출 예외를 나갔는지 모르는(UNKNOWN 모양) 결과로 바꾼다.
+
+        Args:
+            intent: 내려던 주문.
+            exc: 브로커 호출 중 난 예외.
+
+        Returns:
+            ``submitted=True``·``return_code=None`` 인 결과.
+        """
         # submitted=True: 요청이 브로커에 닿았는지 모른다 — 안 나갔다고 가정하지 않는다.
         # dry_run=False: 예외는 "아무것도 확인되지 않았다"는 뜻이다. dry-run 브로커라도
         # dry_run=True 로 두면 OrderResult.ok 가 True 가 되어 실패가 통과로 읽힌다.
@@ -524,6 +693,16 @@ class OrderManager:
     def _finish(
         self, result: OrderResult, status: OrderStatus | None = None, *, track: bool = False
     ) -> ManagedResult:
+        """상태를 매기고, 필요하면 주문번호를 추적하고, 주문 로그를 남긴다.
+
+        Args:
+            result: 주문 결과.
+            status: 매길 상태. None 이면 결과에서 판정한다.
+            track: 제출·UNKNOWN 이면 주문번호를 ``own_orders`` 에 넣을지.
+
+        Returns:
+            결과와 상태.
+        """
         managed = ManagedResult(result=result, status=status or _status_of(result))
         # 취소는 넣지 않는다 — 남의 주문을 취소한 기록이 그 주문을 "내 것"으로 만들면 안 된다.
         if (
@@ -539,7 +718,14 @@ class OrderManager:
         return managed
 
     def _log_row(self, row: OrderLogLine) -> None:
-        """order_log 에 한 줄 append. 줄 모양은 :data:`~.schemas.OrderLogLine`."""
+        """주문 로그에 JSONL 한 줄을 append 한다. 로그 경로가 없으면 무동작.
+
+        쓰기 실패는 예외로 올리지 않고 표준 로거(``logging.error``)에 행 전체를 남긴다.
+        줄 모양은 :data:`~.schemas.OrderLogLine`.
+
+        Args:
+            row: 기록할 행.
+        """
         # 주문 로그는 broker.submit **뒤에** 쓴다 — 여기서 예외가 나가면 이미 나간 주문이
         # 호출부에 "실패"로 보이고, 예외를 재시도로 다루는 데몬이 같은 주문을 두 번 낸다.
         # sync 안에서는 커서가 이미 넘어간 남은 fill 을 잃는다. 그래서 어떤 실패도 삼키고

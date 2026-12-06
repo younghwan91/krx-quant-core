@@ -52,10 +52,29 @@ _QUOTE_COLS = (
 
 
 def _sec_of_day(ts: pd.Series, start: int) -> NDArray[np.int64]:
+    """시각 시리즈를 ``start`` 기준 하루 중 초로 바꾼다.
+
+    Args:
+        ts: datetime 시리즈.
+        start: 기준 초(자정 기준).
+
+    Returns:
+        ``시·분·초 → 초 - start`` 정수 배열.
+    """
     return (ts.dt.hour * 3600 + ts.dt.minute * 60 + ts.dt.second).to_numpy() - start  # type: ignore[no-any-return]
 
 
 def _need(df: pd.DataFrame, cols: tuple[str, ...], what: str) -> None:
+    """필요한 열이 모두 있는지 확인한다.
+
+    Args:
+        df: 확인할 프레임.
+        cols: 필요한 열 이름들.
+        what: 오류 메시지에 쓸 입력 이름.
+
+    Raises:
+        ValueError: 빠진 열이 있을 때.
+    """
     miss = [c for c in cols if c not in df.columns]
     if miss:
         raise ValueError(f"{what} missing columns: {miss}")
@@ -76,6 +95,16 @@ def aggregate_seconds(
 
     같은 초에 유효 호가 스냅샷(bid1>0 且 ask1>0)이 있으면 1호가는 스냅샷, 없으면 그 초 마지막
     틱의 best_bid/best_ask 다. 잔량·3호가 대금은 스냅샷에서만 온다.
+
+    Args:
+        ticks: 체결 틱 프레임(``(ts, seq)`` 정렬).
+        quotes: 호가 스냅샷 프레임(``ts`` 정렬). 비어도 된다.
+        start_sec: 격자 시작(자정 기준 초).
+        end_sec: 격자 끝(자정 기준 초, 미포함).
+
+    Returns:
+        ``(inputs, extra)`` — ``(n, len(INPUT_COLUMNS))`` 배열과
+        ``lo``·``hi`` 경로 사전.
     """
     _need(ticks, _TICK_COLS, "ticks")
     n = end_sec - start_sec
@@ -140,6 +169,8 @@ def build_second_grid(
         ticks: ``ts, price, volume, side(+1 매수/−1 매도), strength, best_bid, best_ask``,
             ``(ts, seq)`` 정렬.
         quotes: ``ts, bid1, ask1, bidqty1..3, askqty1..3``, ``ts`` 정렬. 비어도 된다.
+        start_sec: 격자 시작(자정 기준 초).
+        end_sec: 격자 끝(자정 기준 초, 미포함).
         warmup_sec, tail_sec: 특징 행을 ``[warmup_sec, n - tail_sec]`` 초로 자른다
             (원본 09:05~15:10).
         label_horizons: 주면 원본 80번 라벨 ``net{h}``·``mfe{h}`` 를 붙인다(미래를 본다).
@@ -152,6 +183,9 @@ def build_second_grid(
         ``features``: 체결이 있고(``cnt>0``) 양쪽 호가가 있고 ``ask>bid`` 이며 ``acc`` 가 정의된
         초만 남긴 DataFrame(:data:`FEATURE_COLUMNS` [+ 라벨]; float 는 float32, ``sec``·``cnt`` 는
         int64). ``path``: 격자 전체 길이의 :data:`PATH_KEYS` float32 배열.
+
+    Raises:
+        ValueError: ``label_horizons`` 를 주고 ``label_cost`` 가 None 일 때.
     """
     if label_horizons and label_cost is None:
         raise ValueError("label_cost is required when label_horizons is given")

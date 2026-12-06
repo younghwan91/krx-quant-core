@@ -36,6 +36,13 @@ def monster_share(R: np.ndarray, *, k: int = _DEFAULT_TOP_K) -> float:
 
     총이익의 대부분을 소수 트레이드가 만들면 엣지의 통계적 확신은 낮다.
     총합이 0이면 정의불가(NAN). R 단위 P&L = R 의 합.
+
+    Args:
+        R: 트레이드별 R-멀티플(또는 건당 수익) 배열.
+        k: 상위 몇 건을 볼지.
+
+    Returns:
+        상위 ``k`` 건 합 / 전체 합. 비었거나 합이 0 이면 NaN.
     """
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]
@@ -52,6 +59,14 @@ def max_loss_streak(
     """최장 연속 손실(≤loss_thr) 길이 — 트레이더가 견뎌야 하는 최악의 연패.
 
     ``entry`` 를 주면 시간순(실제 겪는 순서)으로 정렬 후 계산. 유한값만 센다.
+
+    Args:
+        R: 트레이드별 R-멀티플(또는 건당 수익) 배열.
+        entry: 트레이드별 진입 시점. 주면 그 순서로 정렬한다.
+        loss_thr: 이 값 이하를 손실로 센다.
+
+    Returns:
+        최장 연속 손실 건수. 손실이 없으면 0.
     """
     R = np.asarray(R, float)
     if entry is not None:
@@ -70,6 +85,13 @@ def tail_removal(R: np.ndarray, *, k: int = _DEFAULT_TOP_K) -> TailRemoval:
 
     반환: {k, n, expectancy_full, expectancy_ex(상위k 제거 후), cum_full, cum_ex}.
     expectancy_ex 가 음수로 뒤집히면 엣지는 그 몇 건에 전적으로 의존.
+
+    Args:
+        R: 트레이드별 R-멀티플(또는 건당 수익) 배열.
+        k: 제거할 상위 승자 수.
+
+    Returns:
+        제거 전후 기대값·누적을 담은 dict.
     """
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]
@@ -87,7 +109,14 @@ def tail_removal(R: np.ndarray, *, k: int = _DEFAULT_TOP_K) -> TailRemoval:
 
 
 def median_trade(R: np.ndarray) -> float:
-    """중앙값 트레이드 — 트레이더가 '보통' 겪는 것. 평균이 꼬리에 끌려간 것과 대비."""
+    """중앙값 트레이드 — 트레이더가 '보통' 겪는 것. 평균이 꼬리에 끌려간 것과 대비.
+
+    Args:
+        R: 트레이드별 R-멀티플(또는 건당 수익) 배열.
+
+    Returns:
+        유한값의 중앙값. 비었으면 NaN.
+    """
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]
     return float(np.median(R)) if len(R) else NAN
@@ -98,6 +127,12 @@ def win_conditional(R: np.ndarray) -> WinConditional:
 
     반환: {win_rate, median_win, mean_win, max_win, median_loss}.
     손실은 R<=0 로 잡는다(무승부·손절 포함).
+
+    Args:
+        R: 트레이드별 R-멀티플(또는 건당 수익) 배열.
+
+    Returns:
+        승률·승리 중앙값·평균·최대·손실 중앙값 dict.
     """
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]
@@ -114,7 +149,17 @@ def win_conditional(R: np.ndarray) -> WinConditional:
 def fragility_report(R: np.ndarray, *, entry: np.ndarray | None = None,
                      monster_k: int = _DEFAULT_TOP_K,
                      tail_k: int = _DEFAULT_TOP_K) -> FragilityReport:
-    """취약성 지표를 한 dict 로 묶는 편의 함수 — 괴물 의존도·연패·꼬리제거·중앙값·승리조건부."""
+    """취약성 지표를 한 dict 로 묶는 편의 함수 — 괴물 의존도·연패·꼬리제거·중앙값·승리조건부.
+
+    Args:
+        R: 트레이드별 R-멀티플(또는 건당 수익) 배열.
+        entry: 트레이드별 진입 시점(연패 계산 순서).
+        monster_k: :func:`monster_share` 의 ``k``.
+        tail_k: :func:`tail_removal` 의 ``k``.
+
+    Returns:
+        유한 표본 수와 각 취약성 지표를 담은 dict.
+    """
     R = np.asarray(R, float)
     n = int(np.isfinite(R).sum())
     return {

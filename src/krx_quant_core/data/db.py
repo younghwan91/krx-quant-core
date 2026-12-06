@@ -38,6 +38,14 @@ _CODE = re.compile(r"^[0-9A-Z]{6}$")
 
 
 def _dsn_from_env_file(path: Path) -> str | None:
+    """``.env`` 파일에서 ``KR_QUANT_DB`` 값을 찾는다.
+
+    Args:
+        path: 읽을 ``.env`` 파일 경로.
+
+    Returns:
+        따옴표를 벗긴 DSN. 파일을 못 읽거나 줄이 없거나 값이 비면 ``None``.
+    """
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -51,6 +59,13 @@ def _dsn_from_env_file(path: Path) -> str | None:
 def resolve_dsn(dsn: str | None = None, *, search_from: Path | str | None = None) -> str:
     """DSN 을 정한다: 인자 → ``$KR_QUANT_DB`` → ``$KQC_ENV_FILE`` → ``search_from``(기본 cwd)부터
     위로 올라가며 ``.env`` → 형제 ``quant-airflow/.env``.
+
+    Args:
+        dsn: 직접 준 DSN. 비어 있지 않으면 그대로 돌려준다.
+        search_from: ``.env`` 를 찾기 시작할 디렉터리(기본 cwd).
+
+    Returns:
+        찾은 DSN 문자열.
 
     Raises:
         RuntimeError: 어디에도 없을 때(어디를 봤는지 메시지에 적는다).
@@ -79,7 +94,18 @@ def resolve_dsn(dsn: str | None = None, *, search_from: Path | str | None = None
 
 
 def connect(dsn: str | None = None, **kwargs: Any) -> Any:
-    """Postgres 연결 — psycopg(3) 가 있으면 그것, 없으면 psycopg2. DSN 은 :func:`resolve_dsn`."""
+    """Postgres 연결 — psycopg(3) 가 있으면 그것, 없으면 psycopg2. DSN 은 :func:`resolve_dsn`.
+
+    Args:
+        dsn: 접속 DSN(``None`` 이면 :func:`resolve_dsn` 이 찾는다).
+        **kwargs: 드라이버 ``connect`` 에 그대로 넘기는 인자.
+
+    Returns:
+        psycopg(3) 또는 psycopg2 연결 객체.
+
+    Raises:
+        ImportError: psycopg·psycopg2 둘 다 없을 때.
+    """
     target = resolve_dsn(dsn)
     try:
         import psycopg  # type: ignore[import-not-found]
@@ -97,13 +123,30 @@ def connect(dsn: str | None = None, **kwargs: Any) -> Any:
 
 
 def is_postgres(conn: Any) -> bool:
-    """psycopg(3)·psycopg2 연결인가."""
+    """psycopg(3)·psycopg2 연결인가.
+
+    Args:
+        conn: 검사할 DB-API 연결.
+
+    Returns:
+        연결 타입의 모듈이 ``psycopg``·``psycopg2`` 면 ``True``.
+    """
     mod = type(conn).__module__
     return mod.startswith("psycopg2") or mod.startswith("psycopg")
 
 
 def sql_literal(value: Any) -> str:
-    """``COPY`` 문에 넣을 리터럴. 날짜·시각·숫자·6자리 종목코드만 받는다(그 밖은 ``ValueError``)."""
+    """``COPY`` 문에 넣을 리터럴. 날짜·시각·숫자·6자리 종목코드만 받는다(그 밖은 ``ValueError``).
+
+    Args:
+        value: 넣을 값(``datetime``·``date``·정수·유한 실수·6자리 코드 문자열).
+
+    Returns:
+        SQL 리터럴 문자열(날짜·시각·코드는 작은따옴표로 감싼다).
+
+    Raises:
+        ValueError: ``bool``, 유한하지 않은 실수, 그 밖의 허용하지 않는 값일 때.
+    """
     if isinstance(value, bool):
         raise ValueError("bool is not a SQL literal here")
     if isinstance(value, datetime):
@@ -123,13 +166,32 @@ def sql_literal(value: Any) -> str:
 
 
 def code_list(codes: Sequence[str]) -> str:
-    """``('005930','000660')`` — 종목코드 IN 목록(각각 :func:`sql_literal` 검증)."""
+    """``('005930','000660')`` — 종목코드 IN 목록(각각 :func:`sql_literal` 검증).
+
+    Args:
+        codes: 6자리 종목코드들(비어 있으면 안 된다).
+
+    Returns:
+        괄호로 감싼 쉼표 구분 리터럴 목록.
+
+    Raises:
+        ValueError: ``codes`` 가 비었을 때.
+    """
     if not codes:
         raise ValueError("codes must be non-empty")
     return "(" + ",".join(sql_literal(c) for c in codes) + ")"
 
 
 def _copy_bytes(conn: Any, sql: str) -> io.BytesIO:
+    """``COPY (sql) TO STDOUT`` CSV 결과를 메모리 버퍼로 받는다.
+
+    Args:
+        conn: psycopg(3) 또는 psycopg2 연결.
+        sql: 감쌀 ``SELECT`` 문.
+
+    Returns:
+        처음으로 되감은 CSV 바이트 버퍼.
+    """
     buf = io.BytesIO()
     copy_sql = f"COPY ({sql}) TO STDOUT WITH (FORMAT csv)"
     if type(conn).__module__.startswith("psycopg2"):
@@ -154,9 +216,14 @@ def fetch_frame(
     """``SELECT`` 결과를 DataFrame 으로 — Postgres 는 COPY CSV, 그 밖은 커서.
 
     Args:
+        conn: DB-API 연결(Postgres 면 COPY 경로).
         sql: ``columns`` 순서로 열을 내는 ``SELECT`` 문(끝 세미콜론 없이).
+        columns: 결과 열 이름(``SELECT`` 순서).
         dtypes: 열별 numpy 자료형(결측이 있을 수 있는 정수 열은 float 로 줄 것).
         timestamps: ``datetime64`` 로 파싱할 열(날짜 열 포함).
+
+    Returns:
+        ``columns`` 열을 가진 DataFrame(행이 없으면 빈 프레임).
     """
     cols = list(columns)
     dt = dict(dtypes or {})
