@@ -44,12 +44,26 @@ REGULAR_CLOSE = time(15, 30)
 
 
 def now_kst() -> datetime:
-    """현재 KST 시각(tz-aware)."""
+    """현재 KST 시각(tz-aware).
+
+    Returns:
+        ``Asia/Seoul`` 시간대가 붙은 현재 시각.
+    """
     return datetime.now(KST)
 
 
 def parse_hhmm(text: str) -> time:
-    """``"0930"``·``"09:30"`` → ``time(9, 30)``. 형식이 틀리면 ``ValueError``."""
+    """``"0930"``·``"09:30"`` → ``time(9, 30)``. 형식이 틀리면 ``ValueError``.
+
+    Args:
+        text: ``HHMM`` 또는 ``HH:MM`` 형식 문자열.
+
+    Returns:
+        해당 시각.
+
+    Raises:
+        ValueError: 네 자리 숫자 형식이 아닐 때.
+    """
     digits = text.strip().replace(":", "")
     if len(digits) != 4 or not digits.isdigit():
         raise ValueError(f"expected HHMM or HH:MM, got {text!r}")
@@ -60,7 +74,13 @@ _warned: set[tuple[str, str]] = set()
 
 
 def _warn_once(kind: str, value: str, effect: str) -> None:
-    """형식 오류 값마다 한 번만 경고한다 — 매 틱 부르는 루프에서 로그가 넘치지 않게."""
+    """형식 오류 값마다 한 번만 경고한다 — 매 틱 부르는 루프에서 로그가 넘치지 않게.
+
+    Args:
+        kind: 값의 종류(로그 앞머리).
+        value: 읽지 못한 원래 값.
+        effect: 그 결과 어떻게 처리했는지(로그 끝).
+    """
     key = (kind, value)
     if key in _warned:
         return
@@ -74,6 +94,13 @@ def past_cutoff(now_hhmm: str, cutoff: str) -> bool:
     빈 값이면 ``False``(컷오프 없음). 형식 오류(``"930"``·``"10시"`` 등 ``parse_hhmm`` 이
     거부하는 값)도 ``False`` — 막지 않는다(오타로 하루를 날리지 않는다). 형식 오류는
     값마다 한 번 경고 로그를 남긴다.
+
+    Args:
+        now_hhmm: 현재 시각(``HHMM`` 또는 ``HH:MM``).
+        cutoff: 마감 시각(``HHMM`` 또는 ``HH:MM``).
+
+    Returns:
+        ``now_hhmm`` 이 ``cutoff`` 보다 늦으면 True.
     """
     if not cutoff.strip():
         return False
@@ -97,6 +124,13 @@ def in_window(now_hhmm: str, window: str) -> bool:
     형식 오류는 하이픈이 없거나 양끝 중 하나라도 ``parse_hhmm`` 이 거부하는 값이다
     (``"0900-"``·``"ab-cd"``·``"930-1000"`` 포함). 값마다 한 번 경고 로그를 남긴다.
     시작이 끝보다 늦은 창(``"1000-0900"``)은 형식 오류가 아니라 빈 창이다 — 늘 ``False``.
+
+    Args:
+        now_hhmm: 현재 시각(``HHMM`` 또는 ``HH:MM``).
+        window: ``"HHMM-HHMM"`` 형식의 시간 창.
+
+    Returns:
+        창 안이거나 창이 없거나 형식이 틀리면 True.
     """
     if not window.strip():
         return True
@@ -120,6 +154,12 @@ def in_regular_session(ts: datetime) -> bool:
     """``ts`` 가 정규장(09:00 이상 15:30 미만, KST) 안인가. 휴장일은 보지 않는다.
 
     naive datetime 은 KST 로 간주한다.
+
+    Args:
+        ts: 검사할 시각.
+
+    Returns:
+        평일 정규장 시간이면 True.
     """
     local = ts.astimezone(KST) if ts.tzinfo else ts
     t = local.time()

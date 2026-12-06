@@ -58,7 +58,15 @@ _BOOT_CHUNK_ELEMS = 1 << 22
 
 
 def ann_sharpe(r: np.ndarray, ppy: int = PPY) -> float:
-    """연환산 Sharpe = mean/std(ddof=0)·√ppy. 무위험수익률 차감 없음. 퇴화면 NaN."""
+    """연환산 Sharpe = mean/std(ddof=0)·√ppy. 무위험수익률 차감 없음. 퇴화면 NaN.
+
+    Args:
+        r: 기간수익열.
+        ppy: 연간 기간 수(월간 12, 일간 252).
+
+    Returns:
+        연환산 Sharpe. 유한값이 2 개 미만이거나 분산이 없으면 NaN.
+    """
     r = np.asarray(r, float)
     r = r[np.isfinite(r)]
     if r.size < 2 or r.std() < _DEGENERATE_STD:  # degenerate/no-dispersion → Sharpe undefined
@@ -67,7 +75,15 @@ def ann_sharpe(r: np.ndarray, ppy: int = PPY) -> float:
 
 
 def cagr(r: np.ndarray, ppy: int = PPY) -> float:
-    """기간수익열의 연복리 성장률. 유한값이 없으면 NaN."""
+    """기간수익열의 연복리 성장률. 유한값이 없으면 NaN.
+
+    Args:
+        r: 기간수익열.
+        ppy: 연간 기간 수.
+
+    Returns:
+        연복리 성장률(분수).
+    """
     r = np.asarray(r, float)
     r = r[np.isfinite(r)]
     if r.size == 0:
@@ -76,7 +92,14 @@ def cagr(r: np.ndarray, ppy: int = PPY) -> float:
 
 
 def max_drawdown(r: np.ndarray) -> float:
-    """기간수익열의 최대낙폭(음수, 예 -0.2). 유한값이 없으면 NaN."""
+    """기간수익열의 최대낙폭(음수, 예 -0.2). 유한값이 없으면 NaN.
+
+    Args:
+        r: 기간수익열.
+
+    Returns:
+        최대낙폭(0 이하).
+    """
     r = np.asarray(r, float)
     r = r[np.isfinite(r)]
     if r.size == 0:
@@ -94,6 +117,13 @@ def newey_west_t(x: np.ndarray, lag: int) -> tuple[float, float]:
 
     보유기간이 겹치는 수익은 자기상관이 있어 평범한 t 가 유의성을 부풀린다.
     ``lag`` 짜리 Bartlett 커널 HAC 분산으로 그걸 교정한다.
+
+    Args:
+        x: 관측열.
+        lag: Bartlett 커널 lag.
+
+    Returns:
+        ``(평균, HAC t)``. 표본이 ``lag + 2`` 미만이면 NaN 쌍.
     """
     x = np.asarray(x, float)
     x = x[np.isfinite(x)]
@@ -113,6 +143,13 @@ def summarize_periods(periods: pd.DataFrame, horizon: int) -> PeriodSummary:
     """리밸런스 기간표(``net``·``turnover`` 열) → 연환산 순 Sharpe·t·누적수익·손익비.
 
     연환산은 ``252/horizon`` 기간/년(거래일 기준)이다.
+
+    Args:
+        periods: ``net``·``turnover`` 열을 가진 기간표.
+        horizon: 리밸런스 주기(거래일).
+
+    Returns:
+        Sharpe·t·평균·적중률·누적·회전율·손익 프로파일 dict.
     """
     if periods.empty:
         return {"n": 0, "sharpe": float("nan"), "t_stat": float("nan"),
@@ -144,14 +181,30 @@ def summarize_periods(periods: pd.DataFrame, horizon: int) -> PeriodSummary:
 
 
 def spearman(a: pd.Series, b: pd.Series) -> float:
-    """Spearman 순위상관(순위에 Pearson — scipy 의존 없음)."""
+    """Spearman 순위상관(순위에 Pearson — scipy 의존 없음).
+
+    Args:
+        a: 첫 계열.
+        b: 둘째 계열.
+
+    Returns:
+        순위상관. 길이가 2 미만이면 NaN.
+    """
     if len(a) < 2:
         return float("nan")
     return float(a.rank().corr(b.rank()))
 
 
 def quantile_summary(merged: pd.DataFrame, quantiles: int) -> pd.DataFrame:
-    """점수 분위별 평균 선행수익·적중률 (Q1 = 최고 점수). ``score``·``fwd_ret`` 열 필요."""
+    """점수 분위별 평균 선행수익·적중률 (Q1 = 최고 점수). ``score``·``fwd_ret`` 열 필요.
+
+    Args:
+        merged: ``score``·``fwd_ret`` 열을 가진 프레임.
+        quantiles: 분위 수.
+
+    Returns:
+        ``quantile``·``n``·``mean_fwd``·``hit_rate`` 열 프레임.
+    """
     cols = ["quantile", "n", "mean_fwd", "hit_rate"]
     if len(merged) < quantiles:
         return pd.DataFrame(columns=cols)
@@ -170,7 +223,15 @@ def quantile_summary(merged: pd.DataFrame, quantiles: int) -> pd.DataFrame:
 
 
 def regime_buckets(returns: pd.Series, *, n: int = 4) -> list[RegimeBucket]:
-    """수익열을 시간순 ``n`` 등분해 구간별 평균·부호를 보고 — 국면 지속성 점검(3+/4 양수 기대)."""
+    """수익열을 시간순 ``n`` 등분해 구간별 평균·부호를 보고 — 국면 지속성 점검(3+/4 양수 기대).
+
+    Args:
+        returns: 시간순 수익열.
+        n: 구간 수.
+
+    Returns:
+        구간별 ``{"start", "mean", "positive"}`` 목록. 길이가 ``n`` 미만이면 빈 목록.
+    """
     r = returns.to_numpy(float)
     out: list[RegimeBucket] = []
     if len(r) < n:
@@ -197,6 +258,14 @@ def paired_bootstrap(
     두 수익열에서 같은 인덱스 블록을 함께 뽑아(짝·자기상관 보존) ΔSharpe·ΔCAGR 을
     다시 계산하고 95% CI 와 P(A>B) 를 낸다. CI 가 0 을 **배제**할 때만 사전등록 기준을
     넘은 것이다.
+
+    Args:
+        ret_a: A 수익열.
+        ret_b: B 수익열(인덱스 기준).
+        block: 블록 길이.
+        n_boot: 부트스트랩 반복 수.
+        seed: 난수 시드.
+        ppy: 연간 기간 수.
 
     Returns:
         ``{"d_sharpe_ci", "d_cagr_ci", "prob_a_better_sharpe", "n"}`` — CI 는 2.5/97.5 분위.
@@ -263,6 +332,8 @@ def paired_date_bootstrap(
 
     Args:
         a, b: ``date``·``mean_excess`` 열을 가진 프레임(scalp-it ``portfolio_returns`` 결과).
+        n_boot: 부트스트랩 반복 수.
+        seed: 난수 시드.
 
     Returns:
         ``mean_diff`` (관측 평균 차이), ``ci_low``/``ci_high`` (95% 신뢰구간),

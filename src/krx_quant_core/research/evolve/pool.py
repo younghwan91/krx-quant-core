@@ -31,6 +31,13 @@ _BARRIER: Any = None
 
 
 def _worker_init(barrier: Any, init: Callable[..., Any] | None, initargs: tuple) -> None:
+    """작업자 초기화 — 장벽을 전역에 두고 소비자 초기화 함수를 부른다.
+
+    Args:
+        barrier: 작업자 모두가 공유하는 ``multiprocessing`` 장벽.
+        init: 소비자 초기화 함수(없으면 건너뛴다).
+        initargs: ``init`` 에 넘길 위치 인자.
+    """
     global _BARRIER
     _BARRIER = barrier
     if init is not None:
@@ -38,20 +45,47 @@ def _worker_init(barrier: Any, init: Callable[..., Any] | None, initargs: tuple)
 
 
 def _hold(timeout: float) -> int:
-    """작업자 모두가 동시에 과제를 잡아야 풀리는 장벽 — 풀이 작업자를 끝까지 띄우게 한다."""
+    """작업자 모두가 동시에 과제를 잡아야 풀리는 장벽 — 풀이 작업자를 끝까지 띄우게 한다.
+
+    Args:
+        timeout: 장벽 대기 상한(초).
+
+    Returns:
+        이 작업자의 PID.
+    """
     _BARRIER.wait(timeout)
     return os.getpid()
 
 
 class EvoPool:
-    """``with EvoPool(12, init, (cache,)) as pool: results = pool.map(task, tasks)``."""
+    """``with EvoPool(12, init, (cache,)) as pool: results = pool.map(task, tasks)``.
+
+    Attributes:
+        workers: 작업자 프로세스 수.
+        initializer: 작업자마다 한 번 부르는 초기화 함수.
+        initargs: ``initializer`` 위치 인자.
+        single_thread: 자식을 스레드 1개로 띄울지.
+        spawn_timeout: 작업자 기동 장벽 대기 상한(초).
+        pids: 띄운 작업자 PID(정렬).
+
+    Args:
+        workers: 작업자 수. ``None`` 이면 ``run_sweep`` 과 같은 기본값.
+        initializer: 작업자마다 한 번 부르는 초기화 함수.
+        initargs: ``initializer`` 위치 인자.
+        single_thread: 자식을 스레드 1개로 띄울지.
+        spawn_timeout: 작업자 기동 장벽 대기 상한(초).
+    """
 
     def __init__(self, workers: int | None = None, initializer: Callable[..., Any] | None = None,
                  initargs: Sequence[Any] = (), *, single_thread: bool = True,
-                 spawn_timeout: float = 300.0):
+                 spawn_timeout: float = 300.0) -> None:
         """``workers`` 기본 = ``run_sweep`` 과 같은 상한: min(CPU − 2, ``KQC_MAX_JOBS``(기본 14)).
 
-        simnode 는 실매매 데몬이 같이 돈다."""
+        simnode 는 실매매 데몬이 같이 돈다.
+
+        Raises:
+            ValueError: ``workers`` < 1 일 때.
+        """
         if workers is None:
             workers = _default_n_jobs()
         if workers < 1:
@@ -65,6 +99,14 @@ class EvoPool:
         self.pids: list[int] = []
 
     def __enter__(self) -> EvoPool:
+        """spawn 작업자를 모두 띄우고 장벽으로 기동을 확인한다.
+
+        Returns:
+            이 풀.
+
+        Raises:
+            RuntimeError: 서로 다른 작업자가 ``workers`` 개만큼 뜨지 않았을 때.
+        """
         ctx = mp.get_context("spawn")
         saved = {k: os.environ.get(k) for k in THREAD_ENV}
         if self.single_thread:
@@ -93,6 +135,11 @@ class EvoPool:
         return self
 
     def __exit__(self, *exc: Any) -> None:
+        """풀을 닫는다(예외로 나가면 대기 중인 과제를 취소).
+
+        Args:
+            *exc: ``(예외 타입, 예외, traceback)``.
+        """
         if self._ex is not None:
             self._ex.shutdown(wait=True, cancel_futures=exc[0] is not None)
         self._ex = None
@@ -101,7 +148,19 @@ class EvoPool:
             progress: Callable[[int, int], None] | None = None) -> list[Any]:
         """``fn(task)`` 를 병렬로 — 결과는 **과제 순서**.
 
-        ``progress(끝난 수, 전체)`` 는 과제가 끝날 때마다 부른다."""
+        ``progress(끝난 수, 전체)`` 는 과제가 끝날 때마다 부른다.
+
+        Args:
+            fn: 과제 하나를 받는 모듈 최상위 함수(피클 가능해야 한다).
+            tasks: 과제 목록.
+            progress: 진행 콜백 ``(끝난 수, 전체)``.
+
+        Returns:
+            과제 순서의 결과 목록.
+
+        Raises:
+            RuntimeError: ``with`` 블록 밖에서 불렀을 때.
+        """
         if self._ex is None:
             raise RuntimeError("with EvoPool(...) as pool: 안에서 부른다")
         tasks = list(tasks)

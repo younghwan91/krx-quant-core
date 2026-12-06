@@ -43,13 +43,25 @@ def _is_valid_quote(value: float | None) -> bool:
 
     호가창이 비었을 때 호출자가 0 을 채워 보낼 수 있다(book 센티널). 0 을 진짜
     매도 1호가로 읽으면 공짜로 체결시키는 사고가 난다. NaN/inf 도 마찬가지로 걸러낸다.
+
+    Args:
+        value: 호가 또는 체결가.
+
+    Returns:
+        None 이 아니고 유한하며 0 보다 크면 True.
     """
     return value is not None and math.isfinite(value) and value > 0
 
 
 @dataclass
 class _Pending:
-    """대기 중인 주문 1건의 내부 상태."""
+    """대기 중인 주문 1건의 내부 상태.
+
+    Attributes:
+        intent: 대기 중인 주문.
+        ord_no: 페이퍼 주문번호.
+        arrival_ts: 도착시각. None 이면 아직 못 정했다.
+    """
 
     intent: OrderIntent
     ord_no: str
@@ -60,7 +72,13 @@ class _Pending:
 
 
 class PaperBroker:
-    """시세를 먹여 지정가를 판정하는 모의 브로커. ``Broker`` 프로토콜 전부를 구현한다."""
+    """시세를 먹여 지정가를 판정하는 모의 브로커. ``Broker`` 프로토콜 전부를 구현한다.
+
+    Args:
+        fill_basis: 대기 주문 판정 기준(``"through"`` 또는 ``"touch"``).
+        latency_sec: 주문 도착 지연(초).
+        holdings: 시작 보유. ``None`` 이면 빈 계좌.
+    """
 
     def __init__(
         self,
@@ -80,7 +98,14 @@ class PaperBroker:
     # -- Broker 프로토콜 ---------------------------------------------------
 
     def submit(self, intent: OrderIntent) -> OrderResult:
-        """주문을 큐에 넣는다. 매도는 보유(− 이미 걸린 매도 잔량) 부족이면 막는다."""
+        """주문을 큐에 넣는다. 매도는 보유(− 이미 걸린 매도 잔량) 부족이면 막는다.
+
+        Args:
+            intent: 낼 주문.
+
+        Returns:
+            접수 결과(``ord_no`` 포함). 보유 부족 매도면 ``blocked=True``.
+        """
         if intent.side == "sell":
             held = self._holdings.get(intent.code)
             held_qty = held.qty if held is not None else 0
@@ -115,6 +140,13 @@ class PaperBroker:
 
         ``submitted=True`` 는 "취소 요청을 받아들였다"는 뜻이다 — 실제 주문을 낸
         것과는 별개다(``OrderResult.submitted`` 의 원래 의미는 신규 주문 제출 기준).
+
+        Args:
+            ord_no: 취소할 주문번호.
+            intent: 원주문의 intent.
+
+        Returns:
+            취소 결과. 대기 주문이 없으면 ``return_code=-1``.
         """
         if ord_no in self._orders:
             del self._orders[ord_no]
@@ -128,7 +160,11 @@ class PaperBroker:
         )
 
     def open_orders(self) -> list[OpenOrder]:
-        """현재 대기 중인 주문 전부(부분 체결이 없으니 ``qty == remaining``)."""
+        """현재 대기 중인 주문 전부(부분 체결이 없으니 ``qty == remaining``).
+
+        Returns:
+            미체결 주문 목록.
+        """
         return [
             OpenOrder(
                 ord_no=o.ord_no,
@@ -142,11 +178,19 @@ class PaperBroker:
         ]
 
     def holdings(self) -> dict[str, Holding]:
-        """현재 보유(종목코드 → :class:`Holding`)."""
+        """현재 보유(종목코드 → :class:`Holding`).
+
+        Returns:
+            보유의 사본(종목코드 → 보유).
+        """
         return dict(self._holdings)
 
     def poll_fills(self) -> list[Fill]:
-        """지난 호출 이후 새로 쌓인 체결만 비워서 돌려준다."""
+        """지난 호출 이후 새로 쌓인 체결만 비워서 돌려준다.
+
+        Returns:
+            새 체결 목록.
+        """
         fills = self._fills_buffer
         self._fills_buffer = []
         return fills
@@ -156,7 +200,18 @@ class PaperBroker:
     def on_quote(
         self, code: str, ts: datetime, bid: float, ask: float, last: float | None = None
     ) -> list[Fill]:
-        """이 종목의 새 시세로 대기 주문을 판정한다. 이번 호출에서 난 체결만 돌려준다."""
+        """이 종목의 새 시세로 대기 주문을 판정한다. 이번 호출에서 난 체결만 돌려준다.
+
+        Args:
+            code: 종목코드.
+            ts: 시세 시각.
+            bid: 최우선 매수호가(없으면 0 이하·NaN).
+            ask: 최우선 매도호가(없으면 0 이하·NaN).
+            last: 체결가. 대기 주문 판정에 쓴다.
+
+        Returns:
+            이번 호출에서 난 체결.
+        """
         fills: list[Fill] = []
         for ord_no, pending in list(self._orders.items()):
             intent = pending.intent
@@ -192,6 +247,15 @@ class PaperBroker:
         보고 테이커 판정을 건너뛴다 — 0 을 진짜 호가로 오인해 공짜로 체결시키지
         않기 위해서다. ``last`` 도 같은 기준으로 없으면 대기(through/touch) 판정을
         건너뛴다.
+
+        Args:
+            intent: 판정할 주문.
+            bid: 최우선 매수호가.
+            ask: 최우선 매도호가.
+            last: 체결가.
+
+        Returns:
+            체결가(원). 체결되지 않으면 None.
         """
         if intent.side == "buy":
             if _is_valid_quote(ask) and ask <= intent.price:
@@ -206,7 +270,11 @@ class PaperBroker:
         return None
 
     def _apply_fill(self, fill: Fill) -> None:
-        """체결로 보유를 갱신한다. 매수는 가중평균, 매도는 수량만 줄이고(0 이면 제거)."""
+        """체결로 보유를 갱신한다. 매수는 가중평균, 매도는 수량만 줄이고(0 이면 제거).
+
+        Args:
+            fill: 반영할 체결.
+        """
         if fill.side == "buy":
             held = self._holdings.get(fill.code)
             if held is None or held.qty == 0:

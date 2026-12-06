@@ -49,17 +49,50 @@ Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 
 def _default_runner(args: Sequence[str], **kw: object) -> subprocess.CompletedProcess[str]:
+    """명령을 돌려 출력을 텍스트로 잡는다(실패해도 예외 없이 반환 코드로).
+
+    Args:
+        args: 실행할 명령과 인자.
+        **kw: ``subprocess.run`` 에 넘길 추가 인자.
+
+    Returns:
+        완료된 프로세스(``stdout``·``stderr`` 는 str).
+    """
     return subprocess.run(list(args), capture_output=True, text=True, check=False, **kw)  # type: ignore[call-overload, no-any-return]
 
 
 def _validate_repo(repo: str) -> str:
+    """레포 이름이 ``~/git`` 아래 디렉터리 이름 하나인지 검사한다.
+
+    Args:
+        repo: 레포 디렉터리 이름.
+
+    Returns:
+        검사를 통과한 ``repo`` 그대로.
+
+    Raises:
+        ValueError: 비었거나 ``/`` 를 담거나 ``.`` 로 시작할 때.
+    """
     if not repo or "/" in repo or repo.startswith(".") or not validate_label(repo):
         raise ValueError(f"invalid repo name: {repo!r}")
     return repo
 
 
 def local_ref_check(repo_dir: Path, ref: str, runner: Runner = _default_runner) -> str:
-    """로컬 체크아웃 기준으로 ``ref`` 를 sha 로 풀고, 깨끗하고 origin 에 있는지 확인한다."""
+    """로컬 체크아웃 기준으로 ``ref`` 를 sha 로 풀고, 깨끗하고 origin 에 있는지 확인한다.
+
+    Args:
+        repo_dir: 로컬 체크아웃 경로.
+        ref: 돌릴 git ref(``HEAD``·브랜치·sha).
+        runner: 명령 실행기(테스트에서 바꿔 끼운다).
+
+    Returns:
+        ``ref`` 를 푼 커밋 sha.
+
+    Raises:
+        RunRefused: git 레포가 아니거나, ``HEAD`` 인데 커밋 안 된 변경이 있거나,
+            ref 를 모르거나, 커밋이 origin 에 없을 때.
+    """
     g = ["git", "-C", str(repo_dir)]
     st = runner([*g, "status", "--porcelain", "--untracked-files=no"])
     if st.returncode != 0:
@@ -78,7 +111,19 @@ def local_ref_check(repo_dir: Path, ref: str, runner: Runner = _default_runner) 
 
 
 def remote_script(repo: str, sha: str, cmd: Sequence[str]) -> str:
-    """simnode 에서 ``bash -s`` 로 돌릴 스크립트."""
+    """simnode 에서 ``bash -s`` 로 돌릴 스크립트.
+
+    Args:
+        repo: 레포 디렉터리 이름.
+        sha: 돌릴 커밋 sha(7자 이상 hex).
+        cmd: worktree 안에서 실행할 명령.
+
+    Returns:
+        bash 스크립트 문자열.
+
+    Raises:
+        ValueError: sha 가 hex 7자 이상이 아니거나 명령이 비었을 때.
+    """
     _validate_repo(repo)
     if len(sha) < 7 or not all(c in "0123456789abcdef" for c in sha.lower()):
         raise ValueError(f"invalid sha: {sha!r}")
@@ -116,6 +161,18 @@ exit $rc
 
 
 def _cmd_run(a: argparse.Namespace) -> int:
+    """``kqc run`` — 푸시된 sha 를 simnode 일회용 worktree 에서 돌린다.
+
+    Args:
+        a: ``repo``·``ref``·``cmd`` 를 담은 파싱 결과.
+
+    Returns:
+        원격(또는 로컬 bash) 명령의 반환 코드.
+
+    Raises:
+        ValueError: 실행할 명령이 비었을 때.
+        RunRefused: 로컬 체크아웃이 없고 ``--ref`` 로 sha 를 주지 않았을 때.
+    """
     repo = _validate_repo(a.repo)
     cmd = list(a.cmd)
     if not cmd:
@@ -136,6 +193,14 @@ def _cmd_run(a: argparse.Namespace) -> int:
 
 
 def _cmd_runs_ls(a: argparse.Namespace) -> int:
+    """``kqc runs ls`` — label 의 실행 기록을 한 줄씩 출력한다.
+
+    Args:
+        a: ``label``·``repo_root`` 를 담은 파싱 결과.
+
+    Returns:
+        늘 0.
+    """
     for r in read_runs(a.label, repo_root=a.repo_root):
         res = json.dumps(r.get("result"), ensure_ascii=False, default=str)
         print(
@@ -146,21 +211,55 @@ def _cmd_runs_ls(a: argparse.Namespace) -> int:
 
 
 def _cmd_runs_sync(a: argparse.Namespace) -> int:
+    """``kqc runs sync`` — 실행 기록을 DB 색인에 동기화한다.
+
+    Args:
+        a: ``repo_root`` 를 담은 파싱 결과.
+
+    Returns:
+        늘 0.
+    """
     print(f"synced {runindex.sync(a.repo_root)} rows")
     return 0
 
 
 def _cmd_oos_define(a: argparse.Namespace) -> int:
+    """``kqc oos define`` — label 의 OOS 구간을 정의한다.
+
+    Args:
+        a: ``label``·``start``·``end``·``repo_root`` 를 담은 파싱 결과.
+
+    Returns:
+        늘 0.
+    """
     print(oos.define_oos(a.label, a.start, a.end, repo_root=a.repo_root))
     return 0
 
 
 def _cmd_prereg_lock(a: argparse.Namespace) -> int:
+    """``kqc prereg lock`` — 사전등록 문서를 잠근다.
+
+    Args:
+        a: ``label``·``doc``·``repo_root`` 를 담은 파싱 결과.
+
+    Returns:
+        늘 0.
+    """
     print(oos.lock_prereg(a.label, a.doc, repo_root=a.repo_root))
     return 0
 
 
 def _cmd_nightly(a: argparse.Namespace) -> int:
+    """``kqc nightly`` — 야간 job 을 돌리고 날짜 붙은 결과 줄을 출력한다.
+
+    ``repo_root`` 가 ``"status"`` 면 :func:`_cmd_nightly_status` 로 넘긴다.
+
+    Args:
+        a: ``repo_root``·``only``·``dry_run`` 등을 담은 파싱 결과.
+
+    Returns:
+        실패한 job 이 있으면 1, 없으면 0.
+    """
     if a.repo_root == "status":
         return _cmd_nightly_status(a)
     # 날짜를 한 번 정해 run_nightly 와 출력 줄에 같이 쓴다. cron 은 이 출력을 날짜 없는 파일에
@@ -183,6 +282,14 @@ def _cmd_nightly(a: argparse.Namespace) -> int:
 
 
 def _cmd_nightly_status(a: argparse.Namespace) -> int:
+    """``kqc nightly status`` — 최근 야간 job 결과표를 출력한다.
+
+    Args:
+        a: ``out``·``days`` 를 담은 파싱 결과.
+
+    Returns:
+        가장 최근 결과가 실패인 job 이 있으면 1, 없으면 0.
+    """
     rows = read_status(a.out, days=a.days, warn=lambda m: print(m, file=sys.stderr))
     if not rows:
         print("kqc nightly status: 기록 없음")
@@ -204,6 +311,14 @@ def _cmd_nightly_status(a: argparse.Namespace) -> int:
 
 
 def _cmd_pins(a: argparse.Namespace) -> int:
+    """``kqc pins`` — 소비 레포의 krx-quant-core 핀 표를 출력한다.
+
+    Args:
+        a: ``root``·``repos`` 를 담은 파싱 결과.
+
+    Returns:
+        뒤처진 레포가 있으면 1, 없으면 0.
+    """
     pins = read_pins(Path(a.root).expanduser(), a.repos or None)
     text, behind = format_table(pins)
     print(text)
@@ -211,6 +326,11 @@ def _cmd_pins(a: argparse.Namespace) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
+    """``kqc`` 인자 파서를 만든다.
+
+    Returns:
+        하위 명령을 모두 등록한 파서.
+    """
     p = argparse.ArgumentParser(prog="kqc", description="simnode backtest run infrastructure")
     sub = p.add_subparsers(dest="cmd_name", required=True)
 
@@ -262,6 +382,14 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """``kqc`` 진입점.
+
+    Args:
+        argv: 명령행 인자(``None`` 이면 ``sys.argv[1:]``). ``--`` 뒤는 원격 명령.
+
+    Returns:
+        종료 코드(거절·잘못된 인자는 2).
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     # ``--`` 뒤는 원격 명령이다. argparse 에 넘기면 옵션(--ref)과 섞이므로 먼저 떼어 낸다.
     cmd: list[str] = []

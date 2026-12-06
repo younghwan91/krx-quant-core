@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -26,6 +27,9 @@ from krx_quant_core.costs.tax import TAX_SCHEDULE  # noqa: E402
 from krx_quant_core.market.limits import limit_down_price, limit_up_price  # noqa: E402
 from krx_quant_core.market.ticks import _BOUNDS, tick_size_int  # noqa: E402
 
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
+
 MADE_ON = "2026-10-19"
 LO, HI = 1_000, 1_000_000
 N_BINS = 300
@@ -33,7 +37,15 @@ Y_LO, Y_HI = 29.55, 30.14
 
 
 def _all_valid_ticks(lo: int, hi: int) -> np.ndarray:
-    """``lo`` 이상 ``hi`` 이하의 모든 유효 호가(정수)."""
+    """``lo`` 이상 ``hi`` 이하의 모든 유효 호가(정수).
+
+    Args:
+        lo: 시작 호가(유효 호가여야 한다).
+        hi: 상한(포함).
+
+    Returns:
+        유효 호가를 오름차순으로 담은 float64 배열.
+    """
     out = []
     p = lo
     while p <= hi:
@@ -42,7 +54,13 @@ def _all_valid_ticks(lo: int, hi: int) -> np.ndarray:
     return np.asarray(out, dtype=np.float64)
 
 
-def compute():
+def compute() -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, float]]:
+    """모든 유효 호가의 상·하한가 폭을 로그 구간별 최소값으로 요약한다.
+
+    Returns:
+        ``(x, up_min, dn_min, example)`` — 구간 중심가, 구간별 최소 상한폭·하한폭(%),
+        어긋남이 가장 큰 예시 기준가의 값 dict.
+    """
     base = _all_valid_ticks(LO, HI)
     up = np.array([limit_up_price(b) for b in base])
     dn = np.array([limit_down_price(b) for b in base])
@@ -72,7 +90,14 @@ def compute():
     return x, up_min, dn_min, example
 
 
-def draw(fig, axes, p):
+def draw(fig: Figure, axes: np.ndarray, p: dict) -> None:
+    """히어로 그림 두 패널(상·하한가 폭, 증권거래세)을 그린다.
+
+    Args:
+        fig: 대상 그림.
+        axes: 두 축(왼쪽 상·하한가, 오른쪽 세율).
+        p: 현재 모드의 팔레트 dict.
+    """
     ax, ax2 = axes
     x, up_min, dn_min, ex = compute()
 

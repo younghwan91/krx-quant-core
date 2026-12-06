@@ -55,6 +55,10 @@ def factor_attribution(
 
     Returns:
         ``DataFrame[date, <names…>, specific, total]`` — T 행. ``total = Σ names + specific``.
+
+    Raises:
+        ValueError: 입력 모양이 규약과 다르거나, ``names`` 길이가 K 가 아니거나 중복·예약
+            이름이 있거나, ``dates`` 길이가 T 가 아닐 때.
     """
     W = np.asarray(w, dtype=float)
     Xa = np.asarray(X, dtype=float)               # 길이-T 열이면 [T, N, K] 로 쌓인다

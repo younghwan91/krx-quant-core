@@ -33,6 +33,12 @@ def limit_up_price(prev_close: float) -> float:
     ``1.3`` 리터럴과 ``+1e-9`` 는 바꾸지 않는다: ``1 + LIMIT_RATE`` 로 쓰면 float
     오차 패턴이 달라질 수 있고, ``1e-9`` 는 ``raw/tick`` 이 정수 바로 아래(예
     ``12.999999999``)로 떨어져 한 틱 덜 계산되는 것을 막는다.
+
+    Args:
+        prev_close: 기준가격(보통 전일종가).
+
+    Returns:
+        상한가(원).
     """
     raw = float(prev_close) * 1.3
     tick = tick_size_int(raw)
@@ -50,6 +56,12 @@ def limit_down_price(prev_close: float) -> float:
 
     기준가가 유효 호가이면 결과도 유효 호가다 — 호가단위는 아래 밴드 틱의 배수라
     기준가 틱 배수만큼 빼도 아래 밴드에서 여전히 유효하다.
+
+    Args:
+        prev_close: 기준가격(보통 전일종가).
+
+    Returns:
+        하한가(원).
     """
     base = float(prev_close)
     tick = tick_size_int(base)
@@ -64,6 +76,14 @@ def near_limit_up(price: float, prev_close: float, ticks: int = 3) -> bool:
     닿은 가격도 True** 라는 점 — "아직 안 잠김" 조건은 전략 판단이라 호출부가
     ``price < limit_up_price(prev_close)`` 를 따로 붙인다. 가격·전일종가가 0 이하이면
     False.
+
+    Args:
+        price: 현재가.
+        prev_close: 기준가격(보통 전일종가).
+        ticks: 상한가까지 허용할 호가 수.
+
+    Returns:
+        상한가 ``ticks`` 호가 이내(이상 포함)이면 True.
     """
     if prev_close <= 0 or price <= 0:
         return False

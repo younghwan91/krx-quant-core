@@ -81,7 +81,8 @@ message, response)`` 를 던진다(``base.py`` ``_check_return_code``) — 즉
 from __future__ import annotations
 
 import logging
-from datetime import date
+from collections.abc import Callable
+from datetime import date, datetime
 from typing import Any
 
 from ..market.codes import normalize_code
@@ -122,6 +123,13 @@ def _first(row: dict[str, Any], *keys: str) -> Any:
 
     필드명이 미검증인 응답에서 후보 키를 차례로 시도할 때 쓴다. 값이
     ``None``·빈 문자열이면 없는 것으로 치고 다음 후보로 넘어간다.
+
+    Args:
+        row: 응답 행.
+        *keys: 차례로 시도할 후보 키.
+
+    Returns:
+        처음으로 값이 있는 키의 값. 없으면 None.
     """
     for key in keys:
         value = row.get(key)
@@ -134,6 +142,12 @@ def _side_from_row(row: dict[str, Any]) -> str | None:
     """미체결/체결 행에서 매수/매도를 판별한다. 모르면 ``None``(절대 추측 안 함).
 
     **미검증** — 모듈 docstring "미검증 필드" 참고.
+
+    Args:
+        row: 미체결(``ka10075``) 또는 체결(``ka10076``) 응답 행.
+
+    Returns:
+        ``"buy"``·``"sell"``. 판별 못 하면 None.
     """
     for key in ("io_tp_nm", "sell_tp_nm"):
         text = row.get(key)
@@ -157,6 +171,14 @@ class KiwoomBroker:
     ``fills_verified`` 는 ``ka10076`` 체결 조회 필드를 모의계좌 실호출로 확인했다는
     호출부의 선언이다. ``False``(기본)면 ``poll_fills``·``prime`` 은 ``[]``/무동작이다
     (모듈 docstring "미검증 필드").
+
+    Attributes:
+        skipped_rows: 매수/매도를 판별 못 해 버린 행 수.
+
+    Args:
+        api: ``kiwoom_client.KiwoomAPI`` 호환 객체(``order``·``account`` 를 가진다).
+        dry_run: True 면 주문·취소를 POST 하지 않는다.
+        fills_verified: ``ka10076`` 체결 조회 필드를 실호출로 확인했다는 선언.
     """
 
     def __init__(self, api: Any, *, dry_run: bool = True, fills_verified: bool = False) -> None:
@@ -175,7 +197,11 @@ class KiwoomBroker:
 
     @property
     def dry_run(self) -> bool:
-        """``True`` 면 주문·취소를 POST 하지 않는다. ``OrderManager`` 가 차단 결과에 옮겨 적는다."""
+        """``True`` 면 주문·취소를 POST 하지 않는다. ``OrderManager`` 가 차단 결과에 옮겨 적는다.
+
+        Returns:
+            dry-run 여부.
+        """
         return self._dry_run
 
     # ----- 제출/취소 — 재시도 없음 -------------------------------------------
@@ -185,6 +211,12 @@ class KiwoomBroker:
 
         바디가 공식 스펙 필드와 안 맞으면(:func:`~.kiwoom_spec.validate_order_body`) POST 전에
         :class:`~.kiwoom_spec.InvalidOrderBody` 를 올린다 — dry-run 이어도.
+
+        Args:
+            intent: 낼 주문.
+
+        Returns:
+            제출 결과. 호출 예외도 결과로 감싼다(재시도 없음).
         """
         # 바디 검사는 dry-run 보다 먼저 — 틀린 필드명은 dry-run 에서도 드러나야 한다.
         # 실패하면 InvalidOrderBody 를 올린다(아무것도 안 나갔다). 재시도와 무관하다.
@@ -203,6 +235,13 @@ class KiwoomBroker:
         """미체결 주문을 취소한다. **재시도 없음.** ``dry_run`` 이면 POST 하지 않는다.
 
         바디 검사는 :meth:`submit` 과 같다(kt10003 필드).
+
+        Args:
+            ord_no: 취소할 원주문번호.
+            intent: 원주문의 intent(``intent.qty`` 를 그대로 취소 수량으로 보낸다).
+
+        Returns:
+            취소 결과. 호출 예외도 결과로 감싼다(재시도 없음).
         """
         body = intent.cancel_body(ord_no)
         validate_order_body(CANCEL_API_ID, body)  # 서브클래스가 바디를 바꿔도 여기서 막힌다
@@ -221,6 +260,14 @@ class KiwoomBroker:
         """``kiwoom_client`` 의 ``KiwoomAPIError``(``.code``·``.message``·
         ``.response``)를 덕타이핑으로 풀어 ``return_code`` 를 살린다. 그런
         속성이 없는 예외(네트워크 오류 등)는 기존처럼 문자열로만 감싼다.
+
+        Args:
+            intent: 내려던 주문.
+            exc: 제출·취소 호출 중 난 예외.
+            fallback_ord_no: 예외 응답에 주문번호가 없을 때 쓸 번호.
+
+        Returns:
+            ``submitted=True`` 인 결과(``return_code`` 는 살릴 수 있을 때만).
         """
         code = getattr(exc, "code", None)
         if code is None:
@@ -260,6 +307,14 @@ class KiwoomBroker:
         """응답이 예상 모양(dict, 숫자 ``return_code``)이 아니어도 예외를 올리지
         않는다 — 주문이 이미 나갔을 수 있어, 파싱 실패로 ``ord_no`` 를 통째로
         잃어버리면 안 된다.
+
+        Args:
+            intent: 낸 주문.
+            resp: 키움 응답(보통 dict).
+            fallback_ord_no: 응답에 주문번호가 없을 때 쓸 번호.
+
+        Returns:
+            ``submitted=True`` 인 결과. 파싱 실패면 ``return_code=None``.
         """
         try:
             rc = resp.get("return_code")
@@ -287,8 +342,16 @@ class KiwoomBroker:
 
     # ----- 조회 — 예외 시 1회 재시도 -----------------------------------------
 
-    def _read(self, fn: Any, **kwargs: Any) -> dict[str, Any]:
-        """조회 호출. 예외면 1회만 재시도한다(제출과 달리 재시도해도 안전하다)."""
+    def _read(self, fn: Callable[..., dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+        """조회 호출. 예외면 1회만 재시도한다(제출과 달리 재시도해도 안전하다).
+
+        Args:
+            fn: kiwoom-client 조회 메서드.
+            **kwargs: 조회 바디.
+
+        Returns:
+            조회 응답.
+        """
         try:
             return fn(**kwargs)
         except Exception:  # noqa: BLE001 — 1회 재시도, 두 번째도 실패하면 올린다.
@@ -298,6 +361,9 @@ class KiwoomBroker:
         """``kt00018`` 계좌평가잔고내역 → 보유 종목(종목코드 → :class:`Holding`).
 
         수량 0인 행(완전 청산됐지만 계좌 응답에 잔존하는 행)은 뺀다.
+
+        Returns:
+            종목코드 → 보유.
         """
         resp = self._read(
             self._api.account.evaluation_balance_detail, qry_tp="1", dmst_stex_tp="KRX"
@@ -319,6 +385,9 @@ class KiwoomBroker:
 
         종목코드가 비었거나 매수/매도 판별이 안 되는 행은 버린다
         (``skipped_rows`` 에 판별 실패분만 센다).
+
+        Returns:
+            미체결 주문 목록.
         """
         resp = self._read(
             self._api.account.unfilled_orders, all_stk_tp="0", trde_tp="0", stex_tp="0"
@@ -383,6 +452,9 @@ class KiwoomBroker:
         불러 기준선부터 잡을 것.
 
         ``fills_verified=False``(기본)면 조회하지 않고 ``[]`` 를 돌려준다(경고 1회).
+
+        Returns:
+            지난 호출 이후 새로 늘어난 체결.
         """
         if not self._fills_enabled():
             return []
@@ -392,6 +464,11 @@ class KiwoomBroker:
         return self._diff_fills(resp, emit=True, ts=now)
 
     def _fills_enabled(self) -> bool:
+        """체결 조회를 켜도 되는가. 꺼져 있으면 처음 한 번 경고 로그를 남긴다.
+
+        Returns:
+            ``fills_verified`` 값.
+        """
         if self._fills_verified:
             return True
         if not self._warned_unverified:
@@ -402,13 +479,28 @@ class KiwoomBroker:
             )
         return False
 
-    def _reset_if_new_day(self, now: Any) -> None:
+    def _reset_if_new_day(self, now: datetime) -> None:
+        """날짜가 바뀌었으면 누적 체결수량 기준선을 비운다.
+
+        Args:
+            now: 현재 시각(KST).
+        """
         today = now.date()
         if self._fills_date != today:
             self._cum_filled.clear()
             self._fills_date = today
 
-    def _diff_fills(self, resp: dict[str, Any], *, emit: bool, ts: Any) -> list[Fill]:
+    def _diff_fills(self, resp: dict[str, Any], *, emit: bool, ts: datetime) -> list[Fill]:
+        """체결 응답의 주문별 누적 체결수량을 기준선과 비교해 증분을 :class:`Fill` 로 낸다.
+
+        Args:
+            resp: ``ka10076`` 체결 조회 응답.
+            emit: False 면 기준선만 갱신하고 Fill 을 내지 않는다(:meth:`prime`).
+            ts: Fill 에 붙일 시각.
+
+        Returns:
+            증분 체결. ``emit=False`` 면 빈 목록.
+        """
         groups: dict[str, list[dict[str, Any]]] = {}
         order: list[str] = []
         for row in resp.get(FILLED_ROWS_KEY) or []:
@@ -455,6 +547,15 @@ def _strip_sign_float(value: Any) -> float:
     평단가 같은 필드는 소수점을 가질 수 있어 ``strip_sign`` 의 ``int()`` 로
     자르면 안 된다. 천단위 구분자(``","``)도 뗀다 — daytrade-it
     ``kiwoom_broker.py`` 의 ``_to_decimal`` 이 실계좌 응답에서 본 형태.
+
+    Args:
+        value: 부호·천단위 구분자가 붙었을 수 있는 숫자 값.
+
+    Returns:
+        부호·구분자를 뗀 실수. 빈 값이면 0.0.
+
+    Raises:
+        ValueError: 숫자로 읽을 수 없는 값일 때.
     """
     text = str(value if value is not None else "").strip()
     if not text:

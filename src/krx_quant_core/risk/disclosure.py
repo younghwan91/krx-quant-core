@@ -104,20 +104,36 @@ class SentimentLike(Protocol):
     엔티티를 import 하지 않으려고 구조적 타입으로 받는다. ``is_bearish`` 를 label
     비교로 다시 짜지 않는 이유: 원본 판정이 ``sentiment.is_bearish`` 를 부르므로
     그 정의를 따라가는 게 동작 보존이다.
+
+    Attributes:
+        score: 감성 점수([-1.0, 1.0]).
+        confidence: 감성 판정의 신뢰도.
+        is_bearish: 약세 감성이면 True.
     """
 
     @property
-    def score(self) -> float: ...
+    def score(self) -> float:
+        """감성 점수([-1.0, 1.0])."""
+        ...
 
     @property
-    def confidence(self) -> float: ...
+    def confidence(self) -> float:
+        """감성 판정의 신뢰도."""
+        ...
 
     @property
-    def is_bearish(self) -> bool: ...
+    def is_bearish(self) -> bool:
+        """약세 감성이면 True(원본 엔티티의 정의를 그대로 따른다)."""
+        ...
 
 
 class DisclosureSeverity(StrEnum):
-    """Severity tier for a DART disclosure's ``disclosure_type`` (report_nm) text."""
+    """Severity tier for a DART disclosure's ``disclosure_type`` (report_nm) text.
+
+    Attributes:
+        HARD: 상장폐지·거래정지·횡령배임·계속기업 위기급 공시.
+        UNCLASSIFIED: 확신 있는 분류가 없는 공시(게이트 없음).
+    """
 
     HARD = "HARD"
     """Delisting / trading-halt / embezzlement-breach-of-trust / going-concern
@@ -133,7 +149,14 @@ class DisclosureSeverity(StrEnum):
 
 class GateAction(StrEnum):
     """Action a :class:`RiskGate` evaluation can force, independent of the
-    ``TradingSignal`` the ML/technical/composite path produced."""
+    ``TradingSignal`` the ML/technical/composite path produced.
+
+    Attributes:
+        PASS: 게이트 조건 없음 — 일반 신호·리스크 경로에 맡긴다.
+        REJECT: 지금 평가 중인 신규 진입 한 건을 거부한다.
+        HALT_ENTRY: 이 종목의 신규 진입을 넓게 막는다.
+        FORCE_EXIT: 보유 포지션을 강제 청산한다(HARD 공시 전용).
+    """
 
     PASS = "PASS"
     """No gate condition met -- defer entirely to the normal signal/risk path."""
@@ -205,7 +228,14 @@ _HARD_HALT_REASON_KEYWORDS: tuple[str, ...] = (
 
 
 def _is_hard_halt(disclosure_type: str) -> bool:
-    """Judge a halt-family title by its reason; no stated reason stays HARD."""
+    """Judge a halt-family title by its reason; no stated reason stays HARD.
+
+    Args:
+        disclosure_type: ``매매거래정지`` 를 포함한 공시 제목.
+
+    Returns:
+        괄호 안 사유가 없거나 HARD 사유 키워드를 포함하면 True.
+    """
     reason = disclosure_type.split(_HALT_KEYWORD, 1)[1]
     # Drop the title's own suffix words, keep only the parenthesized reason.
     reason = reason.split("(", 1)[1] if "(" in reason else ""
@@ -297,6 +327,12 @@ class RiskGate:
     entries); everything else -- including generic bad sentiment -- only
     ever blocks *new* entries, never forces an exit of an existing
     position.
+
+    Attributes:
+        config: 감성 진입 차단 임계값.
+
+    Args:
+        config: 감성 진입 차단 임계값. None 이면 :class:`RiskGateConfig` 기본값.
     """
 
     def __init__(self, config: RiskGateConfig | None = None) -> None:
@@ -377,7 +413,14 @@ class RiskGate:
         )
 
     def _is_gating_bearish(self, sentiment: SentimentLike) -> bool:
-        """Whether sentiment is bearish enough to trigger the entry-blocker."""
+        """Whether sentiment is bearish enough to trigger the entry-blocker.
+
+        Args:
+            sentiment: 판정할 감성 객체.
+
+        Returns:
+            약세이고 점수·신뢰도가 모두 임계값을 넘으면 True.
+        """
         return (
             sentiment.is_bearish
             and sentiment.score <= self.config.bearish_score_threshold

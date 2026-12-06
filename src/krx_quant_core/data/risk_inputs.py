@@ -80,7 +80,21 @@ MARKET_INDEX = "001"
 
 @dataclass(frozen=True)
 class RiskInputs:
-    """``code × date`` 패널 묶음. 금액은 전부 **원**."""
+    """``code × date`` 패널 묶음. 금액은 전부 **원**.
+
+    Attributes:
+        codes: 행 종목코드(정렬).
+        dates: 열 날짜(워밍업 구간 포함).
+        ret: 종가 대 종가 수익률.
+        close: 수정 종가.
+        cap: 시총(원 종가 × 그때 알던 주식수, 없으면 nan).
+        cap_src: 시총 원 종가 출처(:data:`CAP_SOURCES` 색인, -1 = 없음).
+        adv_value: 직전 :data:`ADV_WINDOW` 거래일 평균 거래대금.
+        trade_value: 일 거래대금.
+        sector: WICS 섹터 코드(없으면 ``None``).
+        market_ret: KOSPI 일수익률.
+        ttm_netinc: TTM 순이익 as-of 패널.
+    """
 
     codes: NDArray[np.str_]
     dates: pd.DatetimeIndex
@@ -100,14 +114,38 @@ class RiskInputs:
     ttm_netinc: NDArray[np.float64]
 
     def sector_at(self, t: int) -> NDArray[np.object_]:
+        """날짜 열 ``t`` 의 종목별 섹터.
+
+        Args:
+            t: ``dates`` 열 색인.
+
+        Returns:
+            종목별 섹터 코드(``None`` 포함) 뷰.
+        """
         return self.sector[:, t]
 
 
 def _day(d: date | datetime | str) -> date:
+    """날짜·시각·문자열을 ``date`` 로.
+
+    Args:
+        d: ``pd.Timestamp`` 가 받는 날짜 값.
+
+    Returns:
+        그날의 ``date``.
+    """
     return pd.Timestamp(d).date()
 
 
 def _equity_codes(conn: Any) -> set[str]:
+    """주식 마스터·폐지 목록에 있는 모든 코드(ETF·ETN·리츠 등을 거른다).
+
+    Args:
+        conn: DB 연결.
+
+    Returns:
+        종목코드 집합.
+    """
     rows = fetch_frame(
         conn,
         "SELECT code FROM stocks UNION SELECT code FROM delisted_stocks "
@@ -120,6 +158,17 @@ def _equity_codes(conn: Any) -> set[str]:
 def _pivot(
     frame: pd.DataFrame, value: str, codes: NDArray[np.str_], dates: pd.DatetimeIndex
 ) -> NDArray[np.float64]:
+    """긴 프레임의 ``value`` 열을 ``codes × dates`` 패널로 흩는다.
+
+    Args:
+        frame: ``code``·``date``·``value`` 열을 가진 프레임.
+        value: 값 열 이름.
+        codes: 행 종목코드.
+        dates: 열 날짜.
+
+    Returns:
+        패널(없는 칸·범위 밖 행은 nan).
+    """
     out = np.full((len(codes), len(dates)), np.nan)
     if frame.empty:
         return out
@@ -131,7 +180,15 @@ def _pivot(
 
 
 def _avail_index(dates: pd.DatetimeIndex, known: pd.Series) -> NDArray[np.int64]:
-    """알게 된 날 → 그 값을 처음 쓸 수 있는 ``dates`` 행(다음 거래일)."""
+    """알게 된 날 → 그 값을 처음 쓸 수 있는 ``dates`` 행(다음 거래일).
+
+    Args:
+        dates: 패널 날짜.
+        known: 알게 된 날 열.
+
+    Returns:
+        행별 첫 사용 열 색인(``len(dates)`` 면 범위 밖).
+    """
     return dates.searchsorted(pd.to_datetime(known).to_numpy(), side="right").astype(np.int64)
 
 
@@ -142,6 +199,14 @@ def _asof_shares(
 
     쓸 수 있게 된 판 중 기준일이 가장 늦은 것(같으면 늦게 안 판). 기준일은 :func:`_roll_events` 가
     "그 뒤 사건"을 고르는 데 쓴다.
+
+    Args:
+        sh: ``code``·``date``·``shares_outstanding``·``knowledge_date`` 프레임.
+        codes: 행 종목코드.
+        dates: 열 날짜.
+
+    Returns:
+        (주식수 패널, 기준일 일 수 패널).
     """
     out = np.full((len(codes), len(dates)), np.nan)
     ref = np.full((len(codes), len(dates)), _NO_DAY, dtype=np.int64)
@@ -180,6 +245,16 @@ def _shares_sql(b: date, basis: str) -> str:
     ``"first_public"``: 본표 ``coalesce(knowledge_date, date)`` ∪ ``shares_original_filing``
     (quant-airflow migration 039, 원본 공시의 접수일·그때 값). 같은 기준일은 :func:`_asof_shares`
     규칙대로 늦게 안 판이 덮으므로 원본 값을 첫 공시일부터 쓰고 정정 값은 정정일부터 쓴다.
+
+    Args:
+        b: 이날까지 알려진 행만.
+        basis: :data:`SHARES_BASES` 중 하나.
+
+    Returns:
+        ``SELECT`` 문.
+
+    Raises:
+        ValueError: ``basis`` 가 :data:`SHARES_BASES` 밖일 때.
     """
     if basis == "knowledge_date":
         return (
@@ -217,6 +292,16 @@ def _merger_gap_mask(
     칸 (i, t) 는 t ≥ 사건 날이고 그 칸이 쓰는 주식수의 기준일 ``ref[i, t]`` 가 사건 날보다 앞이면
     True.
     사건 날 이후 기준일 행이 공개되면 그날부터 값이 돌아온다.
+
+    Args:
+        ref: :func:`_asof_shares` 의 기준일 패널.
+        events: ``merger`` 사건 (code, date, upd_rt).
+        codes: 행 종목코드.
+        dates: 열 날짜.
+        min_ratio: 큰 사건으로 볼 가격 재평가 배수.
+
+    Returns:
+        시총을 비울 칸이 ``True`` 인 마스크.
     """
     out = np.zeros(ref.shape, dtype=bool)
     if events.empty:
@@ -235,6 +320,14 @@ def _merger_gap_mask(
 
 
 def _days(d: Any) -> int:
+    """날짜 → 1970-01-01 부터의 일 수.
+
+    Args:
+        d: ``np.datetime64`` 가 받는 날짜 값.
+
+    Returns:
+        일 수.
+    """
     return int(np.datetime64(d, "D").astype(np.int64))
 
 
@@ -254,6 +347,16 @@ def _roll_events(
     가격 계수가 주식수 변화와 다르므로(017670 2021-11 −82.75%, 실제 주식수 ×3.04) 넣지 않는다 —
     :data:`SHARE_EVENT_KINDS`. 유상 권리락은 이론가 기준이라 실제 신주보다 적게 잡힌다(근사).
     상장 종목만 사건이 있어 폐지 종목은 굴리지 않는다.
+
+    Args:
+        shares: :func:`_asof_shares` 의 주식수 패널.
+        ref: 같은 함수의 기준일 패널.
+        events: ``corporate_actions`` (code, date, upd_rt).
+        codes: 행 종목코드.
+        dates: 열 날짜.
+
+    Returns:
+        사건을 반영한 주식수 패널(새 배열).
     """
     out = shares.copy()
     if events.empty:
@@ -276,7 +379,16 @@ def _roll_events(
 def _ttm_panel(
     earn: pd.DataFrame, codes: NDArray[np.str_], dates: pd.DatetimeIndex
 ) -> NDArray[np.float64]:
-    """TTM 순이익 as-of 패널. ``earn`` 열: code, period('YYYYQk'), known, netinc, netinc_prior."""
+    """TTM 순이익 as-of 패널. ``earn`` 열: code, period('YYYYQk'), known, netinc, netinc_prior.
+
+    Args:
+        earn: 실적 행 프레임.
+        codes: 행 종목코드.
+        dates: 열 날짜.
+
+    Returns:
+        TTM 순이익 패널(모르는 칸은 nan).
+    """
     out = np.full((len(codes), len(dates)), np.nan)
     if earn.empty:
         return out
@@ -302,6 +414,14 @@ def _ttm_panel(
 
 
 def _ttm(state: dict[tuple[int, int], tuple[float, float]]) -> float:
+    """지금까지 알려진 분기 실적으로 TTM 순이익을 계산한다.
+
+    Args:
+        state: (연도, 분기) → (당기, 전년 동기) 순이익.
+
+    Returns:
+        TTM 순이익(직전 연간이 없으면 nan).
+    """
     y, q = max(state)
     if q == 4:
         return state[(y, 4)][0]
@@ -333,6 +453,19 @@ def load_risk_inputs(
     ``shares_basis="first_public"`` 은 시총의 주식수를 첫 공시 도장으로 읽고(:func:`_shares_sql`)
     큰 합병 뒤 공백을 비운다(:func:`_merger_gap_mask`). 시총·``cap_src`` 가 바뀌므로 새 옵션이다 —
     기본값은 옛 입력 그대로(수치 동일성 계약). 표 ``shares_original_filing`` 이 있는 DB 에서만 쓴다.
+
+    Args:
+        start: 사용 구간 첫날.
+        end: 사용 구간 끝날(:data:`~.daily.AFTERMARKET_START` 전이어야 한다).
+        conn: DB 연결. 없으면 :func:`~.db.connect` 로 열고 닫는다.
+        warmup_days: ``start`` 앞에서 미리 읽는 달력일.
+        shares_basis: :data:`SHARES_BASES` 중 하나.
+
+    Returns:
+        ``[start − warmup, end]`` 패널 묶음.
+
+    Raises:
+        ValueError: ``shares_basis`` 가 잘못됐거나 ``end`` 가 애프터마켓 구간일 때.
     """
     if shares_basis not in SHARES_BASES:
         raise ValueError(f"shares_basis 는 {SHARES_BASES} 중 하나다: {shares_basis!r}")
@@ -355,6 +488,18 @@ def load_risk_inputs(
 def _load(
     conn: Any, lo: date, a: date, b: date, shares_basis: str = "knowledge_date"
 ) -> RiskInputs:
+    """:func:`load_risk_inputs` 의 본체 — 열린 연결로 원천을 읽어 패널을 만든다.
+
+    Args:
+        conn: DB 연결.
+        lo: 읽기 시작일(워밍업 포함).
+        a: 사용 구간 첫날(폐지 종목 검사 범위).
+        b: 사용 구간 끝날.
+        shares_basis: :data:`SHARES_BASES` 중 하나.
+
+    Returns:
+        패널 묶음.
+    """
     equities = _equity_codes(conn)
     bars = load_daily_bars(lo, b, adjusted=True, conn=conn)
     bars = bars[bars["code"].astype(str).isin(equities)]
@@ -469,6 +614,16 @@ def _load(
 def _sector_panel(
     wics: pd.DataFrame, codes: NDArray[np.str_], dates: pd.DatetimeIndex
 ) -> NDArray[np.object_]:
+    """WICS 주간 스냅샷을 다음 스냅샷 전까지 앞으로 채운 섹터 패널.
+
+    Args:
+        wics: ``code``·``date``·``sector_cd`` 프레임.
+        codes: 행 종목코드.
+        dates: 열 날짜.
+
+    Returns:
+        섹터 코드 패널(없으면 ``None``).
+    """
     out = np.full((len(codes), len(dates)), None, dtype=object)
     if wics.empty:
         return out
@@ -485,7 +640,17 @@ def _sector_panel(
 
 
 def _assert_delisted(conn: Any, codes: NDArray[np.str_], a: date, b: date) -> None:
-    """창 안에 폐지된 종목의 95% 이상이 패널에 있어야 한다(1개만 있어도 통과하던 v1)."""
+    """창 안에 폐지된 종목의 95% 이상이 패널에 있어야 한다(1개만 있어도 통과하던 v1).
+
+    Args:
+        conn: DB 연결.
+        codes: 패널 종목코드.
+        a: 창 첫날.
+        b: 창 끝날.
+
+    Raises:
+        AssertionError: 창 안 폐지 종목 중 패널에 있는 비율이 95% 미만일 때.
+    """
     dl = fetch_frame(
         conn,
         "SELECT code FROM delisted_stocks WHERE last_trade_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
@@ -503,7 +668,14 @@ def _assert_delisted(conn: Any, codes: NDArray[np.str_], a: date, b: date) -> No
 
 
 def style_panels(x: RiskInputs) -> dict[str, NDArray[np.float64]]:
-    """:data:`STYLE_NAMES` 원천 패널(표준화 전). t 열은 t 마감까지의 정보만."""
+    """:data:`STYLE_NAMES` 원천 패널(표준화 전). t 열은 t 마감까지의 정보만.
+
+    Args:
+        x: :func:`load_risk_inputs` 결과.
+
+    Returns:
+        스타일 이름 → code × date 패널.
+    """
     with np.errstate(divide="ignore", invalid="ignore"):
         size = np.log(x.cap)
         liquidity = _liquidity(x.trade_value, x.cap)
@@ -519,6 +691,15 @@ def style_panels(x: RiskInputs) -> dict[str, NDArray[np.float64]]:
 def _beta_resid_vol(
     ret: NDArray[np.float64], mkt: NDArray[np.float64]
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """지수가중 시장 베타와 잔차 변동성(창 :data:`BETA_WINDOW`·:data:`RESID_WINDOW`).
+
+    Args:
+        ret: 종목 수익률 패널.
+        mkt: 시장 수익률(``ret`` 열 순서).
+
+    Returns:
+        (베타 패널, 잔차 변동성 패널) — 관측이 모자라면 nan.
+    """
     n, t_len = ret.shape
     beta = np.full((n, t_len), np.nan)
     rvol = np.full((n, t_len), np.nan)
@@ -554,7 +735,15 @@ def _beta_resid_vol(
 
 
 def _liquidity(tv: NDArray[np.float64], cap: NDArray[np.float64]) -> NDArray[np.float64]:
-    """:data:`LIQ_WINDOWS` 가중합. 창마다 ln(21 × 평균 일 회전율) — 창의 절반 미만 관측이면 NaN."""
+    """:data:`LIQ_WINDOWS` 가중합. 창마다 ln(21 × 평균 일 회전율) — 창의 절반 미만 관측이면 NaN.
+
+    Args:
+        tv: 일 거래대금 패널(원).
+        cap: 시총 패널(원).
+
+    Returns:
+        유동성 패널.
+    """
     with np.errstate(divide="ignore", invalid="ignore"):
         turn = pd.DataFrame((tv / cap).T)
         out = np.zeros(tv.shape)

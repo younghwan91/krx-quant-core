@@ -179,6 +179,13 @@ def validate_order_body(api_id: str, body: Mapping[str, Any]) -> None:
       (``cncl_qty``·``mdfy_qty`` 의 ``"0"`` = 잔량 전부).
 
     값의 의미(가격 범위·호가단위 등)는 보지 않는다 — 그건 가드 몫이다.
+
+    Args:
+        api_id: 주문 TR ID(``kt10000``~``kt10003``).
+        body: 검사할 요청 바디.
+
+    Raises:
+        InvalidOrderBody: 표에 없는 TR, 스펙에 없는 필드, 필수 필드 누락·빈 값일 때.
     """
     fields = ORDER_BODY_FIELDS.get(api_id)
     if fields is None:
@@ -210,6 +217,15 @@ def strip_sign(value: Any) -> int:
     scalp-it ``adapters/kiwoom.py`` 에서 옮겼다. 원본은 읽을 수 없는 값에
     ``KiwoomError`` 를 던지지만 코어는 키움 클라이언트 예외를 모르므로 같은 메시지의
     ``ValueError`` 를 던진다(호출부가 감싸서 원래 예외로 바꿀 수 있게).
+
+    Args:
+        value: 부호가 붙었을 수 있는 숫자 값(문자열·숫자·None).
+
+    Returns:
+        부호를 뗀 정수. 빈 값이면 0.
+
+    Raises:
+        ValueError: 숫자로 읽을 수 없는 값일 때.
     """
     text = str(value if value is not None else "").strip()
     if not text:

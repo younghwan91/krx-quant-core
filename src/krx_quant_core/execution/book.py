@@ -37,6 +37,11 @@ class _Position:
     """보유 1종목의 내부 상태.
 
     평단은 ``Decimal`` 로 들고 있다가 :class:`Holding` 으로 낼 때만 float 로 바꾼다.
+
+    Attributes:
+        qty: 보유 수량(주).
+        avg_price: 가중평균 평단(원).
+        entry_ts: 첫 매수 체결 시각.
     """
 
     qty: int
@@ -45,7 +50,11 @@ class _Position:
 
 
 def _zero_slippage_cost_model() -> KoreanCostModel:
-    """기본 비용 모델 — 슬리피지 0(체결가가 이미 실제 가격), 세율·수수료는 기본값."""
+    """기본 비용 모델 — 슬리피지 0(체결가가 이미 실제 가격), 세율·수수료는 기본값.
+
+    Returns:
+        슬리피지 0 인 비용 모델.
+    """
     return KoreanCostModel(
         CostModelConfig(kospi_slippage_pct=Decimal("0"), kosdaq_slippage_pct=Decimal("0"))
     )
@@ -55,6 +64,15 @@ class PositionBook:
     """체결로 갱신되는 포지션 장부. 매수는 평단 가중평균, 매도는 비용 차감 실현손익.
 
     ``n_round_trips`` 는 청산 체결(매도 fill) 수다 — 완전 청산된 포지션 수가 아니다.
+
+    Attributes:
+        realized_krw: 누적 실현 순손익(원, 비용 차감).
+        n_round_trips: 청산 체결(매도 fill) 수.
+
+    Args:
+        journal: fill 을 append 할 JSONL 경로. ``None`` 이면 기록하지 않는다.
+        market_of: 종목코드 → 시장(``"KOSPI"``/``"KOSDAQ"``) 함수.
+        cost_model: 비용 모델. ``None`` 이면 슬리피지 0 기본 모델.
     """
 
     def __init__(
@@ -75,13 +93,31 @@ class PositionBook:
         self.n_round_trips: int = 0
 
     def apply(self, fill: Fill) -> float:
-        """체결 1건을 반영한다. 이 체결로 실현된 순손익(원)을 돌려준다(매수는 0.0)."""
+        """체결 1건을 반영한다. 이 체결로 실현된 순손익(원)을 돌려준다(매수는 0.0).
+
+        Args:
+            fill: 반영할 체결.
+
+        Returns:
+            이 체결로 실현된 순손익(원). 매수는 0.0.
+        """
         realized = self._apply_no_journal(fill)
         if self._journal_path is not None:
             self._write_journal(fill)
         return realized
 
     def _apply_no_journal(self, fill: Fill) -> float:
+        """journal 에 쓰지 않고 체결 1건을 장부에만 반영한다.
+
+        Args:
+            fill: 반영할 체결.
+
+        Returns:
+            이 체결로 실현된 순손익(원). 매수는 0.0.
+
+        Raises:
+            ValueError: ``fill.side`` 가 ``"buy"``·``"sell"`` 이 아닐 때.
+        """
         if fill.side == "buy":
             return self._apply_buy(fill)
         if fill.side == "sell":
@@ -89,6 +125,14 @@ class PositionBook:
         raise ValueError(f"알 수 없는 매매구분: {fill.side!r}")
 
     def _apply_buy(self, fill: Fill) -> float:
+        """매수 체결로 수량과 평단(가중평균)을 갱신한다.
+
+        Args:
+            fill: 매수 체결.
+
+        Returns:
+            항상 0.0(매수는 실현손익이 없다).
+        """
         pos = self._positions.get(fill.code)
         price = Decimal(fill.price)
         if pos is None or pos.qty == 0:
@@ -104,6 +148,17 @@ class PositionBook:
         return 0.0
 
     def _apply_sell(self, fill: Fill) -> float:
+        """매도 체결로 비용 차감 실현손익을 계산하고 청산 원장에 남긴다.
+
+        Args:
+            fill: 매도 체결.
+
+        Returns:
+            이 체결의 실현 순손익(원).
+
+        Raises:
+            ValueError: 매도 수량이 보유 수량보다 많을 때.
+        """
         pos = self._positions.get(fill.code)
         held = pos.qty if pos is not None else 0
         if fill.qty > held:
@@ -154,14 +209,25 @@ class PositionBook:
         return pnl_f
 
     def position(self, code: str) -> Holding | None:
-        """``code`` 의 현재 보유. 없으면 ``None``."""
+        """``code`` 의 현재 보유. 없으면 ``None``.
+
+        Args:
+            code: 종목코드.
+
+        Returns:
+            현재 보유. 없거나 0 주면 None.
+        """
         pos = self._positions.get(code)
         if pos is None or pos.qty == 0:
             return None
         return Holding(code=code, qty=pos.qty, avg_price=float(pos.avg_price))
 
     def positions(self) -> dict[str, Holding]:
-        """수량이 0 초과인 보유 전체."""
+        """수량이 0 초과인 보유 전체.
+
+        Returns:
+            종목코드 → 보유.
+        """
         return {
             code: Holding(code=code, qty=pos.qty, avg_price=float(pos.avg_price))
             for code, pos in self._positions.items()
@@ -169,10 +235,20 @@ class PositionBook:
         }
 
     def to_frame(self) -> pd.DataFrame:
-        """청산 원장: 매도 fill 하나당 한 행."""
+        """청산 원장: 매도 fill 하나당 한 행.
+
+        Returns:
+            ``code``·``entry_ts``·``exit_ts``·``qty``·``entry_price``·``exit_price``·``pnl``
+            열의 DataFrame.
+        """
         return pd.DataFrame(self._trades, columns=_TRADE_COLUMNS)
 
     def _write_journal(self, fill: Fill) -> None:
+        """체결 1건을 journal 에 JSONL 로 append 하고 ``fsync`` 한다.
+
+        Args:
+            fill: 기록할 체결.
+        """
         row: FillJournalRow = {
             "ord_no": fill.ord_no,
             "code": fill.code,
@@ -190,7 +266,15 @@ class PositionBook:
 
     @classmethod
     def load(cls, journal: Path | str, **kw: Any) -> PositionBook:
-        """journal 을 재생해 상태를 복원한다(재기록 안 함). 이후 ``apply`` 는 이어서 append."""
+        """journal 을 재생해 상태를 복원한다(재기록 안 함). 이후 ``apply`` 는 이어서 append.
+
+        Args:
+            journal: 재생할 JSONL 경로. 없으면 빈 장부.
+            **kw: :class:`PositionBook` 생성자의 나머지 키워드 인자.
+
+        Returns:
+            복원된 장부(journal 경로가 걸려 있다).
+        """
         path = Path(journal)
         book = cls(journal=None, **kw)
         if path.exists():

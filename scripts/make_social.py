@@ -29,7 +29,14 @@ MAX_BYTES = 1_000_000
 
 
 def _plain(md: str) -> str:
-    """Markdown emphasis and code ticks off; the words stay as written."""
+    """Markdown emphasis and code ticks off; the words stay as written.
+
+    Args:
+        md: Markdown text.
+
+    Returns:
+        The text without ``*``, ``_`` and backticks, stripped.
+    """
     return re.sub(r"[*_`]", "", md).strip()
 
 
@@ -38,6 +45,15 @@ def readme_text(readme: str) -> tuple[str, str, str]:
 
     The pitch is the first line that is wholly bold (``**...**``) after the ``# name`` title.
     The next sentence is the first sentence of the following plain paragraph.
+
+    Args:
+        readme: Full README text.
+
+    Returns:
+        ``(name, pitch, sub)``; ``sub`` is empty when no plain paragraph follows.
+
+    Raises:
+        SystemExit: The README has no ``# name`` title or no bold pitch line.
     """
     name = re.search(r"^# (\S+)\s*$", readme, re.MULTILINE)
     if not name:
@@ -61,11 +77,27 @@ def readme_text(readme: str) -> tuple[str, str, str]:
 
 
 def _svg(path: Path) -> str:
+    """Inline SVG text with its first ``width``/``height`` attributes removed.
+
+    Args:
+        path: SVG file path.
+
+    Returns:
+        The SVG markup, sized by CSS instead of its own attributes.
+    """
     svg = path.read_text("utf-8").strip()
     return re.sub(r'\s(width|height)="[^"]*"', "", svg, count=2)
 
 
 def _accent(mark_svg: str) -> str:
+    """Accent colour for the top band, taken from the mark's first filled rect.
+
+    Args:
+        mark_svg: The mark SVG markup.
+
+    Returns:
+        A ``#RRGGBB`` colour; a light grey fallback when none is found or it is too dark.
+    """
     m = re.search(r'<rect[^>]*fill="(#[0-9A-Fa-f]{6})"', mark_svg)
     color = m.group(1) if m else "#94A3B8"
     r, g, b = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5))
@@ -75,6 +107,11 @@ def _accent(mark_svg: str) -> str:
 
 
 def card_html() -> str:
+    """The card page as one self-contained HTML document.
+
+    Returns:
+        HTML for a ``W`` x ``H`` card built from the README head and brand SVGs.
+    """
     name, pitch, sub = readme_text(README.read_text("utf-8"))
     wordmark = _svg(BRAND / "wordmark-dark.svg")
     mark = _svg(BRAND / "mark.svg")
@@ -108,10 +145,23 @@ for(let s=56;s>=34;s-=2){{h.style.fontSize=s+'px';if(box.scrollHeight<=box.clien
 
 
 def png_size(path: Path) -> tuple[int, int]:
+    """Pixel size read from a PNG's IHDR chunk.
+
+    Args:
+        path: PNG file path.
+
+    Returns:
+        ``(width, height)``.
+    """
     return struct.unpack(">II", path.read_bytes()[16:24])
 
 
 def main() -> int:
+    """Render the card with Chromium and check its size.
+
+    Returns:
+        Exit code: 0 when the PNG is ``W`` x ``H`` and under ``MAX_BYTES``, else 1.
+    """
     from playwright.sync_api import sync_playwright  # only when rendering
 
     with sync_playwright() as p:

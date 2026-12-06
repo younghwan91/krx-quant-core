@@ -152,6 +152,20 @@ class OptResult:
 
 
 def _vec(x: Any, n: int, name: str, *, dtype: Any = np.float64) -> np.ndarray:
+    """스칼라 또는 ``(n,)`` 입력을 길이 n 배열로 맞추고 검사한다.
+
+    Args:
+        x: 스칼라 또는 배열 같은 입력.
+        n: 기대 길이.
+        name: 오류 메시지에 쓸 입력 이름.
+        dtype: 변환할 dtype. ``np.float64`` 면 NaN/inf 도 검사한다.
+
+    Returns:
+        ``(n,)`` 배열(스칼라는 n 개로 복제).
+
+    Raises:
+        ValueError: 모양이 ``(n,)`` 이 아니거나, float 입력에 NaN/inf 가 있을 때.
+    """
     arr = np.asarray(x, dtype=dtype)
     if arr.ndim == 0:
         arr = np.full(n, arr.item(), dtype=dtype)
@@ -164,7 +178,17 @@ def _vec(x: Any, n: int, name: str, *, dtype: Any = np.float64) -> np.ndarray:
 
 
 def _factor_root(F: np.ndarray) -> np.ndarray:
-    """``GᵀG = F`` 인 ``G`` (고유분해, 음의 고유값은 0 으로 자른다)."""
+    """``GᵀG = F`` 인 ``G`` (고유분해, 음의 고유값은 0 으로 자른다).
+
+    Args:
+        F: ``(K, K)`` 팩터 공분산.
+
+    Returns:
+        ``(K, K)`` 행렬 ``G``.
+
+    Raises:
+        ValueError: ``F`` 가 반정부호가 아닐 때(허용오차 밖의 음의 고유값).
+    """
     sym = 0.5 * (F + F.T)
     evals, evecs = np.linalg.eigh(sym)
     scale = max(float(np.max(np.abs(evals))), 1.0)
@@ -173,7 +197,20 @@ def _factor_root(F: np.ndarray) -> np.ndarray:
     return np.sqrt(np.clip(evals, 0.0, None))[:, None] * evecs.T
 
 
-def _bounded(expr: Any, bounds: Bounds, name: str) -> list:
+def _bounded(expr: Any, bounds: Bounds, name: str) -> list[Any]:
+    """``(하한, 상한)`` 범위를 cvxpy 제약 목록으로. ``None`` 인 쪽은 열린 쪽이다.
+
+    Args:
+        expr: cvxpy 식.
+        bounds: ``(하한, 상한)``.
+        name: 오류 메시지에 쓸 범위 이름.
+
+    Returns:
+        cvxpy 제약 0~2 개의 목록.
+
+    Raises:
+        ValueError: 하한이 상한보다 클 때.
+    """
     lo, hi = bounds
     if lo is not None and hi is not None and lo > hi:
         raise ValueError(f"{name} 범위의 하한 > 상한: {bounds}")
@@ -186,6 +223,14 @@ def _bounded(expr: Any, bounds: Bounds, name: str) -> list:
 
 
 def _import_cvxpy() -> Any:
+    """cvxpy 를 지연 import 한다(선택 의존성).
+
+    Returns:
+        ``cvxpy`` 모듈.
+
+    Raises:
+        ImportError: cvxpy 가 설치돼 있지 않을 때(설치 안내 포함).
+    """
     try:
         import cvxpy as cp
     except ImportError as exc:  # pragma: no cover - 설치 환경에 따라
@@ -257,9 +302,30 @@ def optimize(
     G = _factor_root(F)
 
     def cov_times(v: np.ndarray) -> np.ndarray:
+        """N×N 행렬 없이 ``Σv = X F Xᵀv + D·v`` 를 계산한다.
+
+        Args:
+            v: ``(N,)`` 벡터.
+
+        Returns:
+            ``(N,)`` 벡터 ``Σv``.
+        """
         return X @ (F @ (X.T @ v)) + D * v
 
     def need(value: Any, what: str, why: str) -> Any:
+        """필수 입력이 주어졌는지 확인하고 그대로 돌려준다.
+
+        Args:
+            value: 확인할 입력.
+            what: 입력 이름(오류 메시지용).
+            why: 그 입력이 필요한 기능(오류 메시지용).
+
+        Returns:
+            ``value`` 그대로.
+
+        Raises:
+            ValueError: ``value`` 가 None 일 때.
+        """
         if value is None:
             raise ValueError(f"{why} 에는 {what} 가 필요하다")
         return value
@@ -280,12 +346,30 @@ def optimize(
         k_imp = sqrt_impact_bp(aum_v, adv, vol, y=cost_params.y) / _BP
 
     def realized_cost(dw: np.ndarray) -> float:
+        """비중 변화 ``dw`` 의 추정 거래비용(선형 + 충격, AUM 대비 분수).
+
+        Args:
+            dw: ``(N,)`` 비중 변화.
+
+        Returns:
+            추정 거래비용. 비용 입력이 없으면 0.
+        """
         if c_abs is None:
             return 0.0
         ad = np.abs(dw)
         return float(c_abs @ ad + h_lin @ dw + k_imp @ ad**1.5)
 
     def result(w: np.ndarray, status: str, solver_name: str) -> OptResult:
+        """비중 ``w`` 에서 잰 값으로 :class:`OptResult` 를 만든다.
+
+        Args:
+            w: ``(N,)`` 결과 비중.
+            status: cvxpy 상태 또는 ``"solver_error"``.
+            solver_name: 쓴 솔버 이름.
+
+        Returns:
+            ``w`` 의 기대 알파·위험·비용·회전율·노출을 담은 :class:`OptResult`.
+        """
         dw = w - w0
         q = X.T @ w
         var = float(q @ F @ q + D @ (w * w))
@@ -362,6 +446,15 @@ def optimize(
     scale = 1.0 / (risk_aversion * avg_var) if avg_var > 0 else 1.0
 
     def build(cone_scale: float) -> tuple[Any, Any]:
+        """cvxpy 문제를 만든다. 매 시도마다 같은 상수로 새로 만든다.
+
+        Args:
+            cone_scale: 충격 거듭제곱 원뿔의 눈금 ``s`` (조건수만 바꾼다).
+
+        Returns:
+            ``(problem, d)`` — ``cp.Problem`` 과 Δw 결정변수(거래 가능 종목이
+            없으면 None).
+        """
         y = cp.Variable(k)
         if m:
             d = cp.Variable(m)

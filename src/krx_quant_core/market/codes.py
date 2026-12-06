@@ -16,7 +16,13 @@ _CODE_RE = re.compile(r"^[0-9A-Z]{6}$")
 
 
 class Market(StrEnum):
-    """KRX 주식 시장. 값은 영문 대문자라 로그·설정에서 그대로 쓴다."""
+    """KRX 주식 시장. 값은 영문 대문자라 로그·설정에서 그대로 쓴다.
+
+    Attributes:
+        KOSPI: 유가증권시장.
+        KOSDAQ: 코스닥시장.
+        KONEX: 코넥스시장.
+    """
 
     KOSPI = "KOSPI"
     KOSDAQ = "KOSDAQ"
@@ -28,6 +34,15 @@ class Market(StrEnum):
 
         quant-airflow ``stocks.market`` 은 한글(``거래소``/``코스닥``/``코넥스``)이고
         daytrade-it 은 영문 enum 을 쓴다 — 둘 다 받는다. 모르는 값은 ``ValueError``.
+
+        Args:
+            value: 시장 표기(한글·영문 문자열 또는 :class:`Market`).
+
+        Returns:
+            대응하는 :class:`Market`.
+
+        Raises:
+            ValueError: 알 수 없는 시장 표기일 때.
         """
         if isinstance(value, cls):
             return value
@@ -53,6 +68,12 @@ def normalize_code(code: Any) -> str:
     것이 실재한다(2026-08-27 기준 55종목). 숫자만 남기는 옛 구현은
     ``0155E0``(해치텍) → ``001550``(조비) 로 **완전히 다른 회사 코드**를 만들었다.
     보유종목 차단이 걸린 실주문 경로라 조용히 넘길 자리가 아니다.
+
+    Args:
+        code: 원본 종목코드(문자열·숫자·None).
+
+    Returns:
+        6자리 코드. 남는 글자가 없으면 빈 문자열.
     """
     text = str(code if code is not None else "").strip().upper()
     text = "".join(ch for ch in text if ch.isalnum())
@@ -69,5 +90,12 @@ def normalize_code(code: Any) -> str:
 
 
 def is_valid_code(code: Any) -> bool:
-    """정규화 **없이** 이미 6자리 KRX 코드 형식인지(숫자·대문자 6자)."""
+    """정규화 **없이** 이미 6자리 KRX 코드 형식인지(숫자·대문자 6자).
+
+    Args:
+        code: 검사할 값.
+
+    Returns:
+        6자리 숫자·대문자 문자열이면 True.
+    """
     return isinstance(code, str) and bool(_CODE_RE.match(code))

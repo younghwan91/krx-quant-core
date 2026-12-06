@@ -47,7 +47,15 @@ EXIT_TAKE = 4  #: 체결 최고가 > 진입가 + ``take_ticks`` 틱 → 목표�
 
 @dataclass(frozen=True)
 class SimResult:
-    """신호마다 한 칸. 진입 불가면 ``net``·가격은 nan, ``hold`` 0, ``reason`` ``EXIT_NONE``."""
+    """신호마다 한 칸. 진입 불가면 ``net``·가격은 nan, ``hold`` 0, ``reason`` ``EXIT_NONE``.
+
+    Attributes:
+        net: 신호별 순수익 비율.
+        hold: 진입부터 청산까지 초.
+        reason: 청산 사유 코드(``EXIT_*``).
+        entry_price: 진입가(매도1호가).
+        exit_price: 청산가.
+    """
 
     net: NDArray[np.float64]
     hold: NDArray[np.int32]
@@ -79,6 +87,27 @@ def _simulate(
     NDArray[np.float64],
     NDArray[np.float64],
 ]:
+    """신호별 진입·청산 에피소드 커널.
+
+    Args:
+        secs: 신호 초(격자 인덱스).
+        bid: 매수1호가 경로.
+        ask: 매도1호가 경로.
+        stg: 체결강도 경로.
+        hi: 초당 체결 최고가 경로.
+        latency: 신호 → 진입 지연 초.
+        sdrop: 체결강도 꺾임 폭. nan 이면 규칙 끔.
+        max_hold: 최대 보유 초.
+        stop_ticks: 손절 틱 수. 0 이면 끔.
+        take_ticks: 익절 틱 수. 0 이면 끔.
+        cost: 왕복 비용률.
+        bounds: 호가단위 표 경계.
+        ticks: 호가단위 표 값.
+        top: 마지막 경계 이상 호가단위.
+
+    Returns:
+        ``(net, hold, reason, entry_price, exit_price)`` 배열.
+    """
     n = secs.shape[0]
     net = np.full(n, np.nan)
     hold = np.zeros(n, np.int32)
@@ -135,6 +164,19 @@ def _simulate(
 
 
 def _f64(a: Any, name: str, n: int) -> NDArray[np.float64]:
+    """경로를 연속 float64 로 바꾸고 길이를 확인한다.
+
+    Args:
+        a: 경로 배열 유사 객체.
+        name: 오류 메시지에 쓸 경로 이름.
+        n: 기대 길이(``bid`` 길이).
+
+    Returns:
+        ``(n,)`` float64 배열.
+
+    Raises:
+        ValueError: 모양이 ``(n,)`` 이 아닐 때.
+    """
     arr = np.ascontiguousarray(a, dtype=np.float64)
     if arr.shape != (n,):
         raise ValueError(f"{name} must be 1-D with the same length as bid ({n}), got {arr.shape}")
@@ -170,10 +212,17 @@ def simulate_exits(
         hi: 초당 체결 최고가 경로 — ``take_ticks`` 를 쓰면 필수.
         cost: 왕복 비용률. 안 주면 ``trade_date``·``market`` 으로
             :func:`krx_quant_core.costs.round_trip_cost` 를 쓴다(ETF 처럼 세금이 다르면 직접 준다).
+        trade_date: ``cost`` 가 None 일 때 비용 계산용 거래일.
+        market: ``cost`` 가 None 일 때 비용 계산용 시장 구분.
         tick_table: 손절·익절 틱 크기 표. 기본 주식(kiwoom-client 정본).
 
     Returns:
         :class:`SimResult`. ``net = exit/entry − 1 − cost``, ``hold`` 는 진입부터 청산까지 초.
+
+    Raises:
+        ValueError: 비용 정보가 없거나, ``max_hold``·``latency`` 가 범위 밖이거나,
+            ``bid`` 가 1차원이 아니거나, 규칙에 필요한 ``strength``·``hi`` 경로가
+            없을 때.
     """
     if cost is None:
         if trade_date is None or market is None:

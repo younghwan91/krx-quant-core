@@ -56,23 +56,54 @@ _DEFAULT_MAX_JOBS = DEFAULT_MAX_JOBS
 
 
 def grid(**axes: Sequence[Any]) -> list[dict[str, Any]]:
-    """``axes`` 의 데카르트 곱을 config 리스트로. 키 순서는 넘긴 순서 그대로 고정."""
+    """``axes`` 의 데카르트 곱을 config 리스트로. 키 순서는 넘긴 순서 그대로 고정.
+
+    Args:
+        **axes: 키 이름 → 그 키가 가질 값 목록.
+
+    Returns:
+        모든 조합의 config dict 리스트.
+    """
     keys = list(axes.keys())
     values = [axes[k] for k in keys]
     return [dict(zip(keys, combo, strict=True)) for combo in itertools.product(*values)]
 
 
 def _default_n_jobs() -> int:
+    """기본 병렬 작업 수(CPU 수 - 2, ``KQC_MAX_JOBS`` 상한, 최소 1).
+
+    Returns:
+        병렬 작업 수.
+    """
     # 모듈 전역 _DEFAULT_MAX_JOBS 를 부를 때 넘긴다 — 예전처럼 그 값을 바꾸면 따라간다.
     cap = max_jobs_cap(default=_DEFAULT_MAX_JOBS)
     return max(1, min((os.cpu_count() or 2) - 2, cap))
 
 
 def _objective_id(objective: Callable[[dict], dict]) -> str:
+    """캐시 키에 쓰는 objective 식별자(``모듈.qualname``).
+
+    Args:
+        objective: 스윕 목적 함수.
+
+    Returns:
+        ``"모듈.qualname"`` 문자열.
+    """
     return f"{objective.__module__}.{objective.__qualname__}"
 
 
 def _cache_key(git_sha: str, data: DataSpec, cfg: dict[str, Any], objective_id: str) -> str:
+    """git sha·데이터 구간·config·objective 로 캐시 키(sha256 hex)를 만든다.
+
+    Args:
+        git_sha: 스윕 시작 때의 HEAD sha.
+        data: 데이터 구간 명세.
+        cfg: config dict.
+        objective_id: :func:`_objective_id` 결과.
+
+    Returns:
+        sha256 hex 문자열.
+    """
     payload = json.dumps(
         [git_sha, asdict(data), config_fingerprint(cfg), objective_id],
         default=str,
@@ -82,7 +113,18 @@ def _cache_key(git_sha: str, data: DataSpec, cfg: dict[str, Any], objective_id: 
 
 
 def _jsonable(value: Any, path: str = "metrics") -> Any:
-    """지표를 JSON 기본형으로 재귀 변환한다. 못 바꾸는 타입은 ``TypeError``(경로 포함)."""
+    """지표를 JSON 기본형으로 재귀 변환한다. 못 바꾸는 타입은 ``TypeError``(경로 포함).
+
+    Args:
+        value: 변환할 값.
+        path: 오류 메시지에 쓰는 현재 위치 경로.
+
+    Returns:
+        JSON 으로 쓸 수 있는 값(None·str·bool·int·float·dict·list).
+
+    Raises:
+        TypeError: dict 키가 str 이 아니거나 변환할 수 없는 타입일 때.
+    """
     if value is None or isinstance(value, str | bool | int | float):
         return value
     if isinstance(value, np.ndarray):
@@ -102,6 +144,14 @@ def _jsonable(value: Any, path: str = "metrics") -> Any:
 
 
 def _read_cache(path: Path) -> dict[str, Any] | None:
+    """캐시 파일을 읽는다. 없거나 손상됐으면 miss(``None``).
+
+    Args:
+        path: 캐시 JSON 파일 경로.
+
+    Returns:
+        저장된 지표 dict, 또는 miss 면 ``None``.
+    """
     try:
         metrics = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
@@ -110,6 +160,12 @@ def _read_cache(path: Path) -> dict[str, Any] | None:
 
 
 def _write_cache(path: Path, metrics: dict[str, Any]) -> None:
+    """지표를 임시 파일 + ``os.replace`` 로 원자적으로 캐시에 쓴다.
+
+    Args:
+        path: 캐시 JSON 파일 경로.
+        metrics: JSON 으로 쓸 수 있는 지표 dict.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
     try:
@@ -133,6 +189,16 @@ def _run_one(
 
     ``ProcessPoolExecutor`` 자식 프로세스에서 그대로 실행되므로 예외를 여기서 잡아
     ``dict`` 로 바꿔 돌려준다 — 임의 예외 객체는 피클이 안 될 수 있어 부모로 못 넘긴다.
+
+    Args:
+        objective: config dict 를 받아 지표 dict 를 돌려주는 목적 함수.
+        cfg: 이번에 돌릴 config.
+        git_sha: 캐시 키에 쓰는 HEAD sha.
+        data: 캐시 키에 쓰는 데이터 구간 명세.
+        cache_dir: 캐시 디렉터리. ``None`` 이면 캐시를 쓰지 않는다.
+
+    Returns:
+        config 열 + 지표 열(실패면 ``error`` 열)을 합친 행 dict.
     """
     cache_path = None
     if cache_dir is not None:
@@ -162,6 +228,18 @@ class SweepResult:
     스윕(같은 configs·seed)을 다시 돌리면 그 요약 행은 지문이 같아 중복 집계되지 않는다.
     DSR 관점에서는 "이 config 조합을 시도해보기로 한 결정" 자체도 한 번의 시행으로 세는
     셈이라 보수적이다(N 을 부풀리는 쪽) — 깎는 쪽보다 안전하다.
+
+    Attributes:
+        frame: config 열 + 지표 열을 가진 결과 프레임.
+        n_trials: 원장에 쌓인 distinct config 수(요약 행 포함).
+        label: 스윕 이름.
+        config_keys: ``best()`` 가 ``"config"`` 를 재구성할 때 쓰는 키 목록.
+
+    Args:
+        frame: config 열 + 지표 열을 가진 결과 프레임.
+        n_trials: 원장에 쌓인 distinct config 수(요약 행 포함).
+        label: 스윕 이름.
+        config_keys: ``best()`` 가 ``"config"`` 를 재구성할 때 쓰는 키 목록.
     """
 
     frame: pd.DataFrame
@@ -180,6 +258,18 @@ class SweepResult:
 
         ``returns_key`` 를 주면 그 열(수익 배열)로 :func:`deflated_sharpe_from_sample` 을
         ``n_trials=self.n_trials`` 로 같이 돌려준다 — 판정은 안 한다, 숫자만 붙인다.
+
+        Args:
+            metric: 고를 기준 지표 열 이름.
+            returns_key: 수익 배열이 든 열 이름. 주면 ``dsr`` 을 계산한다.
+            maximize: ``True`` 면 최대, ``False`` 면 최소인 행을 고른다.
+
+        Returns:
+            ``{"config": ..., metric: 값, "dsr": DSR 결과 또는 None}``.
+
+        Raises:
+            KeyError: ``metric`` 열이 프레임에 없을 때.
+            ValueError: ``metric`` 값이 있는 성공 행이 하나도 없을 때.
         """
         df = self.frame
         if metric not in df.columns:
@@ -220,6 +310,21 @@ def run_sweep(
     (자세한 설명은 :class:`SweepResult` 참고). ``SweepResult.config_keys`` 는
     ``configs[0]`` 의 키를 그대로 쓰므로, ``best()`` 가 재구성하는 ``"config"`` 는
     모든 config 가 같은 키 집합이라는 가정 위에 있다.
+
+    Args:
+        objective: config dict 를 받아 지표 dict 를 돌려주는 모듈 최상위 함수.
+        configs: 돌릴 config 목록.
+        label: 시행 원장·run 기록에 쓰는 스윕 이름.
+        repo_root: 실행 기록을 남길 레포 루트.
+        data: 이 스윕이 쓴 데이터 구간 명세.
+        n_jobs: 병렬 작업 수. ``None`` 이면 CPU 수에서 정한다.
+        cache: 결과 캐시를 쓸지(dirty 트리면 무시하고 끈다).
+        seed: run 기록에 쓰는 시드.
+        allow_dirty: 작업 트리가 더러워도 실행을 허용할지.
+        trials_dir: 시행 원장 디렉터리. ``None`` 이면 기본 위치.
+
+    Returns:
+        config 별 행 프레임·원장 시행 수·config 키를 담은 :class:`SweepResult`.
     """
     repo_root = Path(repo_root)
     configs = list(configs)

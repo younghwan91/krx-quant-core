@@ -36,8 +36,15 @@ M32 = 0xFFFFFFFF
 
 
 @njit
-def h32(x):
-    """32비트 정수 해시(lowbias32 변형). swing-it ``ga_fast._h32_py`` 와 같다."""
+def h32(x: int) -> int:
+    """32비트 정수 해시(lowbias32 변형). swing-it ``ga_fast._h32_py`` 와 같다.
+
+    Args:
+        x: 해시할 정수(하위 32비트만 쓴다).
+
+    Returns:
+        0 이상 2³² 미만의 해시값.
+    """
     x = x & M32
     x ^= x >> 16
     x = (x * 0x7FEB352D) & M32
@@ -48,10 +55,20 @@ def h32(x):
 
 
 @njit
-def block_boot(monthly, block, n_boot, seed):
+def block_boot(monthly: np.ndarray, block: int, n_boot: int, seed: int) -> np.ndarray:
     """월 수익열의 이동 블록 부트스트랩(블록 ``block`` 개월) → 연환산 평균(×12) 표본 ``n_boot`` 개.
 
-    swing-it ``ga_fast._block_boot_py`` 와 같은 난수·같은 덧셈 순서."""
+    swing-it ``ga_fast._block_boot_py`` 와 같은 난수·같은 덧셈 순서.
+
+    Args:
+        monthly: 월 수익열(float64 1차원, 길이 ≥ ``block``).
+        block: 블록 길이(개월).
+        n_boot: 부트스트랩 표본 수.
+        seed: 해시 난수 시드.
+
+    Returns:
+        연환산 평균 표본 ``n_boot`` 개(float64 배열).
+    """
     M = monthly.shape[0]
     out = np.empty(n_boot)
     nstart = M - block + 1
@@ -73,7 +90,16 @@ def block_boot(monthly, block, n_boot, seed):
 
 
 @njit
-def _pct_sorted_pair(s2, g):
+def _pct_sorted_pair(s2: np.ndarray, g: float) -> float:
+    """두 이웃 값 사이를 numpy linear 식으로 보간한다.
+
+    Args:
+        s2: 아래·위 이웃 값 두 개(길이 2).
+        g: 보간 비율 γ(0 ≤ γ < 1).
+
+    Returns:
+        보간한 분위값.
+    """
     a = s2[0]
     b = s2[1]
     d = b - a
@@ -83,7 +109,16 @@ def _pct_sorted_pair(s2, g):
 
 
 @njit
-def _pct_sorted(s, q):
+def _pct_sorted(s: np.ndarray, q: float) -> float:
+    """정렬된 배열의 ``q`` 백분위(numpy linear 식).
+
+    Args:
+        s: 오름차순 정렬된 배열.
+        q: 백분위(0~100).
+
+    Returns:
+        분위값. 가상 위치가 NaN 이면 NaN.
+    """
     n = s.shape[0]
     quant = q / 100.0
     v = (n - 1) * quant
@@ -104,7 +139,16 @@ def _pct_sorted(s, q):
 
 
 @njit
-def _percentile(x, q):
+def _percentile(x: np.ndarray, q: float) -> float:
+    """``np.percentile(x, q)`` 와 비트 동일한 검사 없는 커널(정렬 대신 partition).
+
+    Args:
+        x: float64 1차원 배열(비어 있으면 안 된다).
+        q: 백분위(0~100).
+
+    Returns:
+        분위값. ``x`` 에 NaN 이 있으면 NaN.
+    """
     n = x.shape[0]
     for i in range(n):
         if x[i] != x[i]:
@@ -121,7 +165,18 @@ def _percentile(x, q):
 
 
 def percentile_linear(x: np.ndarray, q: float) -> float:
-    """``np.percentile(x, q)`` (method="linear") 와 비트 동일. 빈 배열이면 ``ValueError``."""
+    """``np.percentile(x, q)`` (method="linear") 와 비트 동일. 빈 배열이면 ``ValueError``.
+
+    Args:
+        x: 1차원 배열(float64 로 바꿔 쓴다).
+        q: 백분위(0~100).
+
+    Returns:
+        분위값. ``x`` 에 NaN 이 있으면 NaN.
+
+    Raises:
+        ValueError: ``x`` 가 비어 있을 때.
+    """
     x = np.ascontiguousarray(x, dtype=np.float64)
     if x.shape[0] == 0:
         raise ValueError("빈 배열의 백분위")
@@ -129,14 +184,41 @@ def percentile_linear(x: np.ndarray, q: float) -> float:
 
 
 @njit
-def _block_boot_lower(monthly, block, n_boot, seed, q):
+def _block_boot_lower(monthly: np.ndarray, block: int, n_boot: int, seed: int,
+                      q: float) -> float:
+    """:func:`block_boot` 표본의 ``q`` 백분위(검사 없는 커널).
+
+    Args:
+        monthly: 월 수익열(float64 1차원, 길이 ≥ ``block``).
+        block: 블록 길이(개월).
+        n_boot: 부트스트랩 표본 수(≥ 1).
+        seed: 해시 난수 시드.
+        q: 백분위(0~100).
+
+    Returns:
+        부트스트랩 연환산 평균의 ``q`` 백분위.
+    """
     return _percentile(block_boot(monthly, block, n_boot, seed), q)
 
 
 def block_boot_lower(monthly: np.ndarray, block: int, n_boot: int, seed: int,
                      q: float = 2.5) -> float:
     """``np.percentile(ga_fast.block_boot(monthly, block, n_boot, seed), q)`` 와 비트 동일한 한 번
-    호출."""
+    호출.
+
+    Args:
+        monthly: 월 수익열(float64 로 바꿔 쓴다).
+        block: 블록 길이(개월).
+        n_boot: 부트스트랩 표본 수.
+        seed: 해시 난수 시드.
+        q: 백분위(0~100).
+
+    Returns:
+        부트스트랩 연환산 평균의 ``q`` 백분위.
+
+    Raises:
+        ValueError: 월 수가 ``block`` 보다 적거나 ``n_boot`` < 1 일 때.
+    """
     m = np.ascontiguousarray(monthly, dtype=np.float64)
     if m.shape[0] < block or n_boot < 1:
         raise ValueError(f"월 {m.shape[0]}개 < 블록 {block} 이거나 n_boot < 1")
@@ -144,7 +226,20 @@ def block_boot_lower(monthly: np.ndarray, block: int, n_boot: int, seed: int,
 
 
 @njit
-def _monthly_sums(x, month_of, t_lo, sums, ids):
+def _monthly_sums(x: np.ndarray, month_of: np.ndarray, t_lo: int, sums: np.ndarray,
+                  ids: np.ndarray) -> int:
+    """일별 ``x`` 의 월 합을 ``sums``·``ids`` 앞 칸에 채운다(검사 없는 커널).
+
+    Args:
+        x: 일별 값(float64 1차원).
+        month_of: 날짜 인덱스 → 월 id(비감소, int64).
+        t_lo: ``x[0]`` 에 해당하는 ``month_of`` 의 위치.
+        sums: 월 합을 받을 배열(길이 ≥ len(x)).
+        ids: 월 id 를 받을 배열(길이 ≥ len(x)).
+
+    Returns:
+        채운 월 수 k. ``month_of`` 가 비감소가 아니면 −1.
+    """
     n = x.shape[0]
     k = -1
     prev = -1
@@ -164,7 +259,19 @@ def _monthly_sums(x, month_of, t_lo, sums, ids):
 def monthly_sums(x: np.ndarray, month_of: np.ndarray, t_lo: int) -> tuple[np.ndarray, np.ndarray]:
     """일별 ``x`` 의 월 합 — ``np.unique(month_of[t_lo:t_lo+len(x)], return_inverse=True)`` +
     ``np.bincount(inv, weights=x)`` 와 같은 값·같은 순서. ``month_of`` 는 비감소여야 한다(거래일
-    순)."""
+    순).
+
+    Args:
+        x: 일별 값(float64 로 바꿔 쓴다).
+        month_of: 날짜 인덱스 → 월 id(비감소).
+        t_lo: ``x[0]`` 에 해당하는 ``month_of`` 의 위치.
+
+    Returns:
+        ``(월 합 배열, 월 id 배열)``.
+
+    Raises:
+        ValueError: ``t_lo`` 창이 ``month_of`` 범위를 넘거나 비감소가 아닐 때.
+    """
     x = np.ascontiguousarray(x, dtype=np.float64)
     if t_lo < 0 or t_lo + x.shape[0] > len(month_of):
         raise ValueError("month_of 범위를 넘는다")
@@ -183,7 +290,22 @@ def monthly_block_lower(x: np.ndarray, month_of: np.ndarray, t_lo: int, block: i
     """일별 초과 ``x`` → 월 합 → 블록 부트스트랩 연환산 평균의 ``q`` 백분위. 월 < ``min_months`` 면
     ``short``.
 
-    swing-it ``Engine.evaluate`` 의 ``lower`` 와 같은 정의(월 ≥ 6 이 아니면 −1.0)."""
+    swing-it ``Engine.evaluate`` 의 ``lower`` 와 같은 정의(월 ≥ 6 이 아니면 −1.0).
+
+    Args:
+        x: 일별 초과 수익.
+        month_of: 날짜 인덱스 → 월 id(비감소).
+        t_lo: ``x[0]`` 에 해당하는 ``month_of`` 의 위치.
+        block: 블록 길이(개월).
+        n_boot: 부트스트랩 표본 수.
+        seed: 해시 난수 시드.
+        q: 백분위(0~100).
+        min_months: 이보다 월 수가 적으면 ``short`` 를 돌려준다.
+        short: 월 수가 모자랄 때 돌려줄 값.
+
+    Returns:
+        부트스트랩 연환산 평균의 ``q`` 백분위, 또는 ``short``.
+    """
     mo, _ = monthly_sums(x, month_of, t_lo)
     if mo.shape[0] < min_months:
         return float(short)

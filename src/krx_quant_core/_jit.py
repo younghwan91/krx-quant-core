@@ -38,6 +38,12 @@ def njit(fn: F) -> F:
     """numba 가 있으면 ``njit(cache=True, error_model="numpy")``, 없으면 그대로.
 
     컴파일된 함수의 원본 파이썬은 ``fn.py_func`` 로 남는다(동일성 테스트가 쓴다).
+
+    Args:
+        fn: 컴파일할 커널 함수.
+
+    Returns:
+        numba 가 있으면 컴파일된 디스패처, 없으면 ``fn`` 그대로.
     """
     if _numba is None:
         return fn
@@ -46,7 +52,15 @@ def njit(fn: F) -> F:
 
 @njit
 def div(a: float, b: float) -> float:
-    """numpy 의미의 나눗셈: ``x/0`` → ±inf, ``0/0``·nan → nan."""
+    """numpy 의미의 나눗셈: ``x/0`` → ±inf, ``0/0``·nan → nan.
+
+    Args:
+        a: 피제수.
+        b: 제수.
+
+    Returns:
+        ``a / b``. ``b`` 가 0 이면 부호에 맞는 ±inf, ``a`` 가 0·nan 이면 nan.
+    """
     if b == 0.0:
         if a != a or a == 0.0:
             return math.nan

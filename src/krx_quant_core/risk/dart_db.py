@@ -44,6 +44,21 @@ class DisclosureDataUnavailable(RuntimeError):
 
 
 class DartDisclosureDB:
+    """scalp-it ``data/dart.db`` 의 최근 HARD 공시를 조회하는 fail-closed 리더.
+
+    Attributes:
+        _path: ``dart.db`` 파일 경로.
+        _max_staleness: 파일 mtime 이 이보다 오래되면 데이터 없음으로 본다.
+        _lookback_days: 오늘에서 거슬러 볼 달력일 수.
+        _clock: 현재 시각(KST)을 돌려주는 함수.
+
+    Args:
+        path: ``dart.db`` 파일 경로.
+        max_staleness: 허용하는 최대 갱신 지연.
+        lookback_days: 오늘에서 거슬러 볼 달력일 수.
+        clock: 현재 시각(KST)을 돌려주는 함수. 테스트에서 바꿔 끼운다.
+    """
+
     def __init__(
         self,
         path: Path,
@@ -52,13 +67,32 @@ class DartDisclosureDB:
         lookback_days: int = DEFAULT_LOOKBACK_DAYS,
         clock: Callable[[], dt.datetime] = now_kst,
     ) -> None:
+        """조회 설정을 저장한다. 파일은 :meth:`hard_disclosure` 때 연다.
+
+        Args:
+            path: ``dart.db`` 파일 경로.
+            max_staleness: 허용하는 최대 갱신 지연.
+            lookback_days: 오늘에서 거슬러 볼 달력일 수.
+            clock: 현재 시각(KST)을 돌려주는 함수. 테스트에서 바꿔 끼운다.
+        """
         self._path = Path(path)
         self._max_staleness = max_staleness
         self._lookback_days = lookback_days
         self._clock = clock
 
     def hard_disclosure(self, ticker: str) -> str | None:
-        """lookback 안에서 ``ticker`` 의 가장 최근 HARD 공시 제목, 없으면 None."""
+        """lookback 안에서 ``ticker`` 의 가장 최근 HARD 공시 제목, 없으면 None.
+
+        Args:
+            ticker: 종목코드(``disclosures.code``).
+
+        Returns:
+            가장 최근 HARD 공시 제목(``report_nm``), 없으면 None.
+
+        Raises:
+            DisclosureDataUnavailable: 파일이 없거나, 갱신이 ``max_staleness``
+                보다 오래됐거나, SQLite 로 읽지 못할 때.
+        """
         now = self._clock()
         if not self._path.exists():
             raise DisclosureDataUnavailable(f"dart.db not found: {self._path}")

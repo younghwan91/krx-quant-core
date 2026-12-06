@@ -43,14 +43,33 @@ DEFAULT_HORIZONS: tuple[int, ...] = (10, 30, 60, 300, 600, 1800, 3600, 7200)
 
 
 def _future_extreme(x: np.ndarray, h: int, *, largest: bool) -> np.ndarray:
-    """out[t] = max/min(x[t+2 : t+2+h]) (NaN 무시) — 원본 fmax/fmin h겹 누적과 같은 값, O(n)."""
+    """out[t] = max/min(x[t+2 : t+2+h]) (NaN 무시) — 원본 fmax/fmin h겹 누적과 같은 값, O(n).
+
+    Args:
+        x: 초 격자 가격 배열.
+        h: 창 길이(초).
+        largest: True 면 최댓값, False 면 최솟값.
+
+    Returns:
+        ``x`` 와 길이가 같은 배열.
+    """
     return forward_extreme(x, 2, h, largest=largest)
 
 
 def oracle_long(
     bid: np.ndarray, ask: np.ndarray, horizon: int, *, cost: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """초 t 진입 결정 기준 **롱** 사후 최적 순수익 → ``(taker, maker)`` (비율, NaN=평가 불가)."""
+    """초 t 진입 결정 기준 **롱** 사후 최적 순수익 → ``(taker, maker)`` (비율, NaN=평가 불가).
+
+    Args:
+        bid: 초 격자 매수1호가.
+        ask: 초 격자 매도1호가.
+        horizon: 보유 지평(초).
+        cost: 왕복 비용 비율.
+
+    Returns:
+        ``(taker, maker)`` 순수익 비율 배열.
+    """
     bid = np.asarray(bid, np.float64)
     ask = np.asarray(ask, np.float64)
     n = len(bid)
@@ -72,7 +91,17 @@ def oracle_long(
 def oracle_short(
     bid: np.ndarray, ask: np.ndarray, horizon: int, *, cost: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """**숏** 천장 — 먼저 팔고 창 안 최저가에 되산다 → ``(taker, maker)``."""
+    """**숏** 천장 — 먼저 팔고 창 안 최저가에 되산다 → ``(taker, maker)``.
+
+    Args:
+        bid: 초 격자 매수1호가.
+        ask: 초 격자 매도1호가.
+        horizon: 보유 지평(초).
+        cost: 왕복 비용 비율.
+
+    Returns:
+        ``(taker, maker)`` 순수익 비율 배열(NaN=평가 불가).
+    """
     bid = np.asarray(bid, np.float64)
     ask = np.asarray(ask, np.float64)
     n = len(bid)
@@ -93,6 +122,15 @@ def oracle_short(
 
 @njit
 def _through_fill_second(bid: np.ndarray, fill_sec: int) -> np.ndarray:
+    """:func:`through_fill_second` 커널.
+
+    Args:
+        bid: 연속 float64 매수1호가.
+        fill_sec: 관통을 기다리는 초.
+
+    Returns:
+        int64 체결 초 배열. 없으면 -1.
+    """
     n = len(bid)
     e = np.full(n, -1, np.int64)
     for t in range(n - fill_sec - 3):
@@ -110,12 +148,27 @@ def through_fill_second(bid: np.ndarray, fill_sec: int = 10) -> np.ndarray:
     """지정가 ``bid[t+1]`` 이 ``fill_sec`` 초 안에 **뚫려서**(더 낮은 bid 출현) 체결된 초. 없으면 −1
 
     t 당 한 번이고 보유 구간과 무관하다. numba 커널(없으면 같은 파이썬)이다.
+
+    Args:
+        bid: 초 격자 매수1호가.
+        fill_sec: 관통을 기다리는 초.
+
+    Returns:
+        int64 체결 초 배열. 체결이 없으면 -1.
     """
     return _through_fill_second(np.ascontiguousarray(bid, np.float64), int(fill_sec))
 
 
 def window_max(x: np.ndarray, h: int) -> np.ndarray:
-    """``w[i] = nanmax(x[i : i+h])`` — 뒤가 모자라면 NaN."""
+    """``w[i] = nanmax(x[i : i+h])`` — 뒤가 모자라면 NaN.
+
+    Args:
+        x: 입력 배열.
+        h: 창 길이.
+
+    Returns:
+        ``x`` 와 길이가 같은 float64 배열.
+    """
     x = np.asarray(x, np.float64)
     n = len(x)
     if n <= h:
@@ -131,6 +184,15 @@ def maker_pessimistic(
     """뚫려서 체결된 초 다음부터 사후 최적 매도 — 역선택 최대 부분집합의 순수익. 미체결은 NaN.
 
     ``fill_idx`` 는 :func:`through_fill_second`, ``max_ask`` 는 :func:`window_max` ``(ask, H)``.
+
+    Args:
+        bid: 초 격자 매수1호가.
+        fill_idx: 초별 관통 체결 초(없으면 -1).
+        max_ask: 초별 미래 창 매도1호가 최댓값.
+        cost: 왕복 비용 비율.
+
+    Returns:
+        초별 순수익 비율 배열. 미체결은 NaN.
     """
     bid = np.asarray(bid, np.float64)
     n = len(bid)
@@ -149,6 +211,14 @@ def maker_pessimistic(
 
 
 def _stats(x: np.ndarray) -> dict[str, float]:
+    """유한값만 bp 로 바꿔 요약한다.
+
+    Args:
+        x: 순수익 비율 배열.
+
+    Returns:
+        ``n``·``median_bp``·``mean_bp``·``p90_bp``·``frac_pos`` 사전.
+    """
     x = x[np.isfinite(x)]
     if len(x) == 0:
         nan = np.nan
@@ -178,6 +248,17 @@ def ceiling_table(
     열 = n·median_bp·mean_bp·p90_bp·frac_pos, ``maker_pessimistic`` 에는 ``fill_rate`` 도.
     ``[lo, hi)`` 는 진입 결정을 허용하는 초 구간(기본 09:05~15:10, 09:00 기준 초). 원본처럼
     롱 테이커·메이커가 둘 다 유한한 초만 센다(모든 kind 가 같은 초 집합을 본다).
+
+    Args:
+        paths: 종목·일별 ``(bid, ask)`` 초 격자.
+        cost: 왕복 비용 비율.
+        horizons: 보유 지평(초)들.
+        lo: 진입 허용 구간 시작 초.
+        hi: 진입 허용 구간 끝 초(미포함).
+        fill_sec: 비관 메이커 관통 대기 초.
+
+    Returns:
+        ``horizon``·``kind`` 별 한 행인 요약 프레임.
     """
     acc: dict[int, dict[str, list[np.ndarray]]] = {
         h: {k: [] for k in ("tk", "mk", "mp", "stk", "smk")} for h in horizons

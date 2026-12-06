@@ -36,6 +36,19 @@ class OOSLocked(RunRefused):
 
 
 def _write_new(path: Path, payload: OOSDefinition | PreregLock | FinalLock, what: str) -> Path:
+    """새 JSON 파일을 쓴다 — 이미 있으면 덮어쓰지 않고 거부한다.
+
+    Args:
+        path: 쓸 파일 경로.
+        payload: 기록할 내용.
+        what: 오류 메시지에 쓰는 파일 설명.
+
+    Returns:
+        쓴 파일 경로.
+
+    Raises:
+        RunRefused: 파일이 이미 있을 때.
+    """
     if path.exists():
         raise RunRefused(f"{what} already exists: {path} — it cannot be redefined")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -46,10 +59,26 @@ def _write_new(path: Path, payload: OOSDefinition | PreregLock | FinalLock, what
 
 
 def _sha256(path: Path) -> str:
+    """파일 내용의 sha256.
+
+    Args:
+        path: 파일 경로.
+
+    Returns:
+        sha256 hex 문자열.
+    """
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _head_or_none(repo_root: Path | str) -> str | None:
+    """HEAD sha, git 을 못 읽으면 ``None``.
+
+    Args:
+        repo_root: 레포 루트.
+
+    Returns:
+        HEAD 커밋 sha 또는 ``None``.
+    """
     try:
         return git_head(repo_root)
     except Exception:
@@ -57,7 +86,20 @@ def _head_or_none(repo_root: Path | str) -> str | None:
 
 
 def define_oos(label: str, start: str, end: str, *, repo_root: Path | str) -> Path:
-    """label 의 OOS 구간(양끝 포함)을 정한다."""
+    """label 의 OOS 구간(양끝 포함)을 정한다.
+
+    Args:
+        label: 실행 label.
+        start: 구간 시작일(ISO).
+        end: 구간 끝일(ISO).
+        repo_root: 레포 루트.
+
+    Returns:
+        쓴 ``OOS.json`` 경로.
+
+    Raises:
+        ValueError: ``start`` 가 ``end`` 보다 뒤일 때.
+    """
     if date.fromisoformat(start) > date.fromisoformat(end):
         raise ValueError(f"OOS start {start} is after end {end}")
     return _write_new(
@@ -68,12 +110,30 @@ def define_oos(label: str, start: str, end: str, *, repo_root: Path | str) -> Pa
 
 
 def read_oos(label: str, *, repo_root: Path | str) -> OOSDefinition | None:
+    """label 의 OOS 정의를 읽는다.
+
+    Args:
+        label: 실행 label.
+        repo_root: 레포 루트.
+
+    Returns:
+        ``OOS.json`` 내용, 정의가 없으면 ``None``.
+    """
     p = label_dir(repo_root, label) / "OOS.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
 def lock_prereg(label: str, doc: Path | str, *, repo_root: Path | str) -> Path:
-    """사전등록 문서 해시를 잠근다. ``doc`` 경로는 ``repo_root`` 기준 상대경로로 기록한다."""
+    """사전등록 문서 해시를 잠근다. ``doc`` 경로는 ``repo_root`` 기준 상대경로로 기록한다.
+
+    Args:
+        label: 실행 label.
+        doc: 사전등록 문서 경로(상대면 ``repo_root`` 기준).
+        repo_root: 레포 루트.
+
+    Returns:
+        쓴 ``PREREG.lock`` 경로.
+    """
     doc = Path(doc)
     root = Path(repo_root)
     full = doc if doc.is_absolute() else root / doc
@@ -102,7 +162,20 @@ def check(
     final: bool = False,
     run_id: str | None = None,
 ) -> None:
-    """``[start, end]`` 데이터를 읽어도 되나. 안 되면 :class:`RunRefused`/:class:`OOSLocked`."""
+    """``[start, end]`` 데이터를 읽어도 되나. 안 되면 :class:`RunRefused`/:class:`OOSLocked`.
+
+    Args:
+        label: 실행 label.
+        start: 읽을 구간 시작일(ISO).
+        end: 읽을 구간 끝일(ISO).
+        repo_root: 레포 루트.
+        final: 사전등록된 최종 평가인지.
+        run_id: ``FINAL.lock`` 에 적을 실행 id.
+
+    Raises:
+        OOSLocked: 잠긴 OOS 와 겹치는데 최종 평가가 아닐 때.
+        RunRefused: 최종 평가인데 ``PREREG.lock`` 이 없거나 문서가 바뀌었거나 없을 때.
+    """
     spec = read_oos(label, repo_root=repo_root)
     if spec is None:
         return

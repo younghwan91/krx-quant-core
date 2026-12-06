@@ -18,6 +18,17 @@ __all__ = ["forward_extreme"]
 
 @njit
 def _forward_extreme(x: NDArray[np.float64], lo: int, h: int, largest: bool) -> NDArray[np.float64]:
+    """단조 덱으로 미래 창 최댓값·최솟값을 구하는 커널.
+
+    Args:
+        x: 입력 배열(연속 float64).
+        lo: 창 시작 오프셋(``t+lo``).
+        h: 창 길이. 0 이하면 전부 nan.
+        largest: True 면 최댓값, False 면 최솟값.
+
+    Returns:
+        길이 ``n`` 배열. 창 안이 비거나 전부 nan 이면 nan.
+    """
     n = x.shape[0]
     out = np.full(n, np.nan)
     if h <= 0:
@@ -50,7 +61,20 @@ def _forward_extreme(x: NDArray[np.float64], lo: int, h: int, largest: bool) -> 
 def forward_extreme(
     x: NDArray[np.float64], lo: int, h: int, *, largest: bool
 ) -> NDArray[np.float64]:
-    """``out[t]`` = ``x[t+lo : t+lo+h]`` 의 nan 무시 최댓값(``largest``)/최솟값. 없으면 nan."""
+    """``out[t]`` = ``x[t+lo : t+lo+h]`` 의 nan 무시 최댓값(``largest``)/최솟값. 없으면 nan.
+
+    Args:
+        x: 입력 배열. float64 연속 배열로 바꿔 쓴다.
+        lo: 창 시작 오프셋. 0 이상.
+        h: 창 길이.
+        largest: True 면 최댓값, False 면 최솟값.
+
+    Returns:
+        ``x`` 와 길이가 같은 float64 배열.
+
+    Raises:
+        ValueError: ``lo`` 가 음수일 때.
+    """
     if lo < 0:
         raise ValueError("lo must be >= 0")
     arr = np.ascontiguousarray(x, dtype=np.float64)

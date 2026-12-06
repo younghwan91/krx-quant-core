@@ -52,6 +52,12 @@ def _load_bands() -> tuple[tuple[float, ...], tuple[int, ...]]:
     """정본 밴드 표를 float 경계·int 틱으로 옮기고 경계 양쪽을 정본 함수와 대조한다.
 
     정본 표가 바뀌면 여기가 조용히 어긋나지 않고 import 가 실패한다(``lob.ticks`` 와 같은 방식).
+
+    Returns:
+        ``(경계, 틱)`` — float 가격 경계 튜플과 밴드별 int 틱 튜플(마지막은 최상단 틱).
+
+    Raises:
+        RuntimeError: 옮긴 표가 정본 ``tick_size`` 와 어긋날 때.
     """
     mod = importlib.import_module("kiwoom_client.tick_size")
     bounds = tuple(float(b) for b, _ in mod._TICK_BANDS)
@@ -78,6 +84,12 @@ def round_to_tick_up(price: _Num) -> Decimal:
 
     올린 결과가 윗 가격대로 넘어가도(예 1,999.5 → 2,000) 괜찮다 — 밴드 경계
     (2천·5천·2만·5만·20만·50만)는 모두 윗 밴드 틱의 배수라 여전히 유효한 호가다.
+
+    Args:
+        price: 원 단위 가격.
+
+    Returns:
+        호가단위로 올림한 가격.
     """
     p = Decimal(str(price))
     tick = tick_size(p)
@@ -85,7 +97,14 @@ def round_to_tick_up(price: _Num) -> Decimal:
 
 
 def is_tick_valid(price: _Num) -> bool:
-    """``price`` 가 실제로 낼 수 있는 호가인가(양수이고 그 가격대 틱의 배수)."""
+    """``price`` 가 실제로 낼 수 있는 호가인가(양수이고 그 가격대 틱의 배수).
+
+    Args:
+        price: 원 단위 가격.
+
+    Returns:
+        유효 호가이면 True.
+    """
     p = Decimal(str(price))
     if p <= 0:
         return False
@@ -101,6 +120,13 @@ def shift_ticks(price: _Num, n: int) -> Decimal:
 
     아래로 한 칸은 "``p`` 바로 아래 가격(``p-1``)의 틱"을 뺀다 — 모든 호가가 정수이고
     최소 틱이 1원이라 ``p-1`` 은 항상 아랫 틱이 적용되는 가격대에 있다.
+
+    Args:
+        price: 유효 호가.
+        n: 이동할 틱 수. 양수면 위, 음수면 아래.
+
+    Returns:
+        ``n`` 틱 이동한 호가.
 
     Raises:
         ValueError: ``price`` 가 유효 호가가 아니거나(어느 쪽으로 맞출지 호출부 의도를
@@ -129,6 +155,12 @@ def tick_size_int(price: float) -> int:
 
     유한한 양수는 float 밴드 표를 이분 탐색한다(호출마다 ``Decimal`` 을 만들지 않는다 — 실시간
     틱마다 불린다). nan·inf 는 예전처럼 정본 함수로 보내 같은 예외를 낸다.
+
+    Args:
+        price: 원 단위 가격.
+
+    Returns:
+        그 가격대 호가단위(원). ``price <= 0`` 이면 1.
     """
     if price <= 0:
         return 1
@@ -142,6 +174,13 @@ def tick_size_array(prices: Any, *, etf: bool = False) -> NDArray[np.float64]:
 
     배열 경로(연구 스크립트의 ``[TICK(x) for x in ask]``)를 대신한다. 값은 :func:`tick_size_int`
     와 같다(테스트가 밴드 경계마다 대조).
+
+    Args:
+        prices: 가격 스칼라 또는 배열.
+        etf: True 면 ETF·ETN 호가단위 표를 쓴다.
+
+    Returns:
+        ``prices`` 와 같은 모양의 호가단위 배열(float64).
     """
     p = np.asarray(prices, dtype=np.float64)
     bounds, ticks = ETF_TICK_BANDS if etf else (_BOUNDS, _TICKS)
@@ -156,5 +195,12 @@ def ticks_in_float(width: float, price: float) -> float:
 
     scalp-it ``ticksize.ticks_in`` 과 동일. 반올림하지 않는 이유: "2.2틱"과
     "3.0틱"의 차이가 곧 노이즈 청산 위험의 차이라 버림하면 판정이 뭉개진다.
+
+    Args:
+        width: 가격 폭(원). 부호는 무시한다.
+        price: 호가단위를 정할 기준 가격.
+
+    Returns:
+        폭을 틱 수로 나눈 값.
     """
     return abs(width) / tick_size_int(price)
