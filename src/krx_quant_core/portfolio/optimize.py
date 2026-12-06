@@ -100,6 +100,13 @@ class Constraints:
             (``aum``·``adv_value`` 필요).
         no_buy: 매수 금지 마스크 ``(N,)`` bool — ``Δw_i ≤ 0`` (관리종목·상한가 등, 호출부가 준다).
         no_trade: 거래 불가 마스크 ``(N,)`` bool — ``Δw_i = 0`` (거래정지는 매도도 못 한다).
+        relax_frozen: 참이면 거래 불가 종목의 고정 비중이 **이미 어긴** 제약을 그 값까지
+            넓힌다 — 종목 상한은 ``w_i ≤ max(max_weight_i, w_prev_i)``, 롱온리 하한은
+            ``w_i ≥ min(0, w_prev_i)``, (롱온리일 때) 업종 밴드 상한은
+            ``max(b_g + band, 그 업종 거래 불가 비중 합)``. 거짓(기본)이면 거래정지 종목 하나가
+            상한을 넘겨 들고 있을 때 문제 전체가 infeasible 이 되어 아무것도 리밸런스하지 않는다.
+            넓히는 것은 거래 불가 비중만으로 위반이 증명되는 제약뿐이라, 그런 위반이 없는 입력의
+            문제·결과는 이 플래그와 상관없이 같다. 베타·스타일 범위는 넓히지 않는다.
     """
 
     budget: float | None = 1.0
@@ -116,6 +123,7 @@ class Constraints:
     max_participation: float | None = None
     no_buy: Any = None
     no_trade: Any = None
+    relax_frozen: bool = False
 
 
 @dataclass(frozen=True)
@@ -177,8 +185,40 @@ def _vec(x: Any, n: int, name: str, *, dtype: Any = np.float64) -> np.ndarray:
     return arr
 
 
+def _sym_eig(F: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
+    """대칭부의 고유분해와 반정부호 판정(허용오차 ``1e-10·max(max|λ|, 1)``).
+
+    Args:
+        F: ``(K, K)`` 팩터 공분산.
+
+    Returns:
+        ``(고유값, 고유벡터, 반정부호 여부)``.
+    """
+    sym = 0.5 * (F + F.T)
+    evals, evecs = np.linalg.eigh(sym)
+    scale = max(float(np.max(np.abs(evals))), 1.0)
+    return evals, evecs, bool(evals.min() >= -1e-10 * scale)
+
+
+def _clip_negative_eigs(F: np.ndarray) -> np.ndarray:
+    """반정부호가 아닌 ``F`` 를 음의 고유값을 0 으로 자른 행렬로 바꾼다(PSD 투영).
+
+    Args:
+        F: ``(K, K)`` 팩터 공분산.
+
+    Returns:
+        허용오차 안에서 반정부호면 ``F`` 그대로(같은 객체 — 결과가 바뀌지 않는다), 아니면
+        ``V·diag(max(λ, 0))·Vᵀ`` (프로베니우스 노름으로 가장 가까운 반정부호 행렬).
+    """
+    evals, evecs, psd = _sym_eig(F)
+    if psd:
+        return F
+    out = (evecs * np.clip(evals, 0.0, None)) @ evecs.T
+    return 0.5 * (out + out.T)
+
+
 def _factor_root(F: np.ndarray) -> np.ndarray:
-    """``GᵀG = F`` 인 ``G`` (고유분해, 음의 고유값은 0 으로 자른다).
+    """``GᵀG = F`` 인 ``G`` (고유분해, 허용오차 안의 음의 고유값은 0 으로 자른다).
 
     Args:
         F: ``(K, K)`` 팩터 공분산.
@@ -187,13 +227,17 @@ def _factor_root(F: np.ndarray) -> np.ndarray:
         ``(K, K)`` 행렬 ``G``.
 
     Raises:
-        ValueError: ``F`` 가 반정부호가 아닐 때(허용오차 밖의 음의 고유값).
+        ValueError: ``F`` 가 반정부호가 아닐 때(허용오차 밖의 음의 고유값). 메시지에 흔한 원인과
+            ``clip_negative_eigs`` 옵션을 적는다.
     """
-    sym = 0.5 * (F + F.T)
-    evals, evecs = np.linalg.eigh(sym)
-    scale = max(float(np.max(np.abs(evals))), 1.0)
-    if evals.min() < -1e-10 * scale:
-        raise ValueError(f"F 가 반정부호가 아니다(최소 고유값 {evals.min():.3g})")
+    evals, evecs, psd = _sym_eig(F)
+    if not psd:
+        raise ValueError(
+            f"F 가 반정부호가 아니다(최소 고유값 {evals.min():.3g}) — 쌍별 결측으로 추정한 공분산"
+            "(risk.factor_model.ewma_cov)과 build_risk_model 의 결측 0 채움은 반정부호를 보장하지"
+            " 않는다. optimize(..., clip_negative_eigs=True) 로 음의 고유값을 0 으로 자른 F 를"
+            " 쓸 수 있다"
+        )
     return np.sqrt(np.clip(evals, 0.0, None))[:, None] * evecs.T
 
 
@@ -253,6 +297,7 @@ def optimize(
     risk_aversion: float = 1.0,
     solver: str = "CLARABEL",
     solver_opts: Mapping[str, Any] | None = None,
+    clip_negative_eigs: bool = False,
 ) -> OptResult:
     """롱온리 제약 평균-분산 리밸런스 한 번(모듈 설명의 목적함수).
 
@@ -269,6 +314,9 @@ def optimize(
         risk_aversion: ``λ`` (> 0).
         solver: cvxpy 솔버 이름(기본 Clarabel).
         solver_opts: 솔버 옵션(허용오차 등)을 그대로 넘긴다.
+        clip_negative_eigs: 참이면 ``model.F`` 가 반정부호가 아닐 때 음의 고유값을 0 으로 자른
+            F 로 바꿔 푼다(위험·예측 베타·결과 지표 모두 그 F 로 잰다). 거짓(기본)이면 그런 F 에서
+            ``ValueError``. 반정부호인 F 에서는 플래그와 상관없이 결과가 같다.
 
     Returns:
         :class:`OptResult`. infeasible·솔버 실패는 예외가 아니라 ``status`` 로 돌려주고
@@ -277,7 +325,8 @@ def optimize(
     Raises:
         ImportError: cvxpy 가 없을 때(설치 안내 포함).
         ValueError: 입력 모양·단위·NaN 오류, 필요한 입력(``aum``·``adv_value``·``benchmark`` 등)
-            누락. 입력 오류는 infeasible 과 달리 조용히 넘기지 않는다.
+            누락, 반정부호가 아닌 ``model.F`` (``clip_negative_eigs=False`` 일 때). 입력 오류는
+            infeasible 과 달리 조용히 넘기지 않는다.
     """
     cp = _import_cvxpy()
     con = constraints if constraints is not None else Constraints()
@@ -299,6 +348,8 @@ def optimize(
         raise ValueError("model.D(특이분산)에 음수가 있다")
     a = _vec(alpha, n, "alpha")
     w0 = np.zeros(n) if w_prev is None else _vec(w_prev, n, "w_prev")
+    if clip_negative_eigs:
+        F = _clip_negative_eigs(F)
     G = _factor_root(F)
 
     def cov_times(v: np.ndarray) -> np.ndarray:
@@ -405,7 +456,9 @@ def optimize(
     max_w = None if con.max_weight is None else _vec(con.max_weight, n, "max_weight")
     bench = None if con.benchmark is None else _vec(con.benchmark, n, "benchmark")
     sector = None
+    band = 0.0  # 업종 밴드 폭(켜졌을 때만 쓴다)
     if con.sector_band is not None:
+        band = float(con.sector_band)
         labels = np.asarray(need(con.sector, "sector", "sector_band"), dtype=object)
         if labels.shape != (n,):
             raise ValueError(f"sector 의 모양이 ({n},) 이 아니다: {labels.shape}")
@@ -413,6 +466,25 @@ def optimize(
         groups, inv = np.unique(labels.astype(str), return_inverse=True)
         S = sparse.csr_matrix((np.ones(n), (inv, np.arange(n))), shape=(len(groups), n))
         sector = (S, S @ b)
+    # relax_frozen: 거래 불가 비중(상수)만으로 위반이 증명되는 제약만 그 값까지 넓힌다. 그런 위반이
+    # 없으면 아래 값은 전부 그대로(None)라 문제가 바이트 그대로다.
+    long_lo: np.ndarray | None = None  # 롱온리 하한 벡터(넓혔을 때만)
+    sector_hi: np.ndarray | None = None  # 업종 밴드의 Sw − Sb 상한 벡터(넓혔을 때만)
+    if con.relax_frozen and frozen.any():
+        if max_w is not None:
+            over = frozen & (w0 > max_w)
+            if over.any():
+                max_w = np.where(over, w0, max_w)
+        if con.long_only:
+            under = frozen & (w0 < 0)
+            if under.any():
+                long_lo = np.where(under, w0, 0.0)
+            if sector is not None:
+                # 롱온리면 업종 합 ≥ 그 업종 거래 불가 비중 합 — 이게 b_g + band 를 넘으면
+                # infeasible 이 증명된다.
+                hi = sector[0] @ np.where(frozen, w0, 0.0) - sector[1]
+                if np.any(hi > band):
+                    sector_hi = np.maximum(hi, band)
     beta = None
     if con.beta_bounds is not None:
         if con.beta is not None:
@@ -481,11 +553,15 @@ def optimize(
         if con.budget is not None:
             cons.append(cp.sum(w) <= con.budget if con.allow_cash else cp.sum(w) == con.budget)
         if con.long_only:
-            cons.append(w >= 0)
+            cons.append(w >= 0 if long_lo is None else w >= long_lo)
         if max_w is not None:
             cons.append(w <= max_w)
         if sector is not None:
-            cons.append(cp.abs(sector[0] @ w - sector[1]) <= con.sector_band)
+            if sector_hi is None:
+                cons.append(cp.abs(sector[0] @ w - sector[1]) <= con.sector_band)
+            else:
+                gap = sector[0] @ w - sector[1]
+                cons += [gap <= sector_hi, gap >= -band]
         if beta is not None:
             cons += _bounded(beta @ w, con.beta_bounds, "beta_bounds")
         for fname, j in style_idx.items():

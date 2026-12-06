@@ -139,3 +139,34 @@ def test_mechanical_halt_then_hard_filing_same_day(tmp_path: Path) -> None:
         ],
     )
     assert db.hard_disclosure("005930") == "감사보고서제출(감사의견거절)"
+
+
+def test_naive_clock_is_read_as_kst_wall_clock(tmp_path: Path) -> None:
+    # 이슈 #57 L4: naive now − aware mtime 이 TypeError 였다. naive 는 KST 벽시계다.
+    path = _make_db(
+        tmp_path / "dart.db",
+        [("20260914", "005930", "상장폐지결정")],
+        age=dt.timedelta(minutes=5),
+    )
+    naive = NOW.replace(tzinfo=None)
+    assert DartDisclosureDB(path, clock=lambda: naive).hard_disclosure("005930") == "상장폐지결정"
+
+
+def test_naive_clock_still_fails_closed_when_stale(tmp_path: Path) -> None:
+    path = _make_db(tmp_path / "dart.db", [], age=dt.timedelta(minutes=45))
+    db = DartDisclosureDB(path, clock=lambda: NOW.replace(tzinfo=None))
+    with pytest.raises(DisclosureDataUnavailable) as exc:
+        db.hard_disclosure("005930")
+    assert str(exc.value) == (
+        "dart.db stale: last refreshed 2026-09-14 09:15 KST (45 min ago, limit 30 min)"
+    )
+
+
+def test_lookback_window_is_today_plus_seven_days_before(tmp_path: Path) -> None:
+    # 문서 고정: DEFAULT_LOOKBACK_DAYS=7 은 오늘(09-14)과 그 앞 7일(09-07~09-13) — 달력일 8일.
+    db = _db(
+        tmp_path,
+        [("20260907", "005930", "상장폐지결정"), ("20260906", "000660", "상장폐지결정")],
+    )
+    assert db.hard_disclosure("005930") == "상장폐지결정"
+    assert db.hard_disclosure("000660") is None
