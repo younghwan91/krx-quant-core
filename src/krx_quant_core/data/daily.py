@@ -34,6 +34,7 @@ KRX 데이터 함정 방어(옵트인 — 기존 기본 출력은 그대로):
 from __future__ import annotations
 
 import math
+import shutil
 import time
 import warnings
 from collections.abc import Callable, Sequence
@@ -530,11 +531,11 @@ def _snap_retro(
     d = np.asarray(days).astype("datetime64[D]")
     ok = np.isfinite(lr)
     out[ok & (np.abs(lr) <= _SCALE_TOL)] = 1.0
-    for i in np.flatnonzero(ok):
-        ev = events.get(str(codes[i]))
-        if ev is None:
-            continue
-        ed, ef = ev
+    # 사건 있는 종목의 행만 돈다(감사 M9) — 사건 없는 행은 위의 1.0/NaN 그대로였다.
+    cs = np.asarray(codes).astype(str)
+    has_ev = np.isin(cs, list(events)) if events else np.zeros(len(cs), dtype=bool)
+    for i in np.flatnonzero(ok & has_ev):
+        ed, ef = events[cs[i]]
         later = ef[ed > d[i]]
         if not len(later):
             continue
@@ -1254,6 +1255,10 @@ def daily_panel(
 _CAL_MEMO: dict[tuple[date, date], tuple[TradingCalendar, float]] = {}
 #: 직전 평일이 아직 없는(수집 실패·재시도 전) 달력을 다시 묻기까지의 초.
 _STALE_TTL = 600.0
+#: 달력 메모·디스크 캐시에서 "오늘"이 이만큼(달력일) 지난 키를 지운다 — 키가 ``start@오늘`` 이라
+#: 하루에 하나씩 무한히 늘었다(감사 L14). 넉넉히 두어 날짜를 넘긴 장기 프로세스가 읽는 중인 키와
+#: ``today=`` 를 며칠 앞뒤로 주는 호출은 그대로 캐시를 탄다.
+_CAL_DISK_KEEP_DAYS = 7
 
 
 def _previous_weekday(d: date) -> date:
@@ -1308,10 +1313,14 @@ def trading_calendar(
     else:
         cache = store
     key = f"{s.isoformat()}@{t.isoformat()}"
+    days = None
     if cache is not None and cache.has(key, ("date",)):
-        days = cache.read(key, ["date"], mmap=False)["date"]
-        fresh = True
-    else:
+        try:
+            days = cache.read(key, ["date"], mmap=False)["date"]
+            fresh = True
+        except OSError:
+            days = None  # 다른 프로세스가 막 지운 옛 키(_prune_calendar_disk) — DB 로 다시 읽는다
+    if days is None:
 
         def run(c: Any) -> NDArray[Any]:
             """``daily_bars`` 의 ``start`` 이후 날짜를 읽는다.
@@ -1330,6 +1339,35 @@ def trading_calendar(
         fresh = bool(len(days)) and days[-1] >= np.datetime64(_previous_weekday(t))
         if cache is not None and fresh:
             cache.write(key, {"date": days})
+            _prune_calendar_disk(cache, s, t)
     cal = TradingCalendar(pd.DatetimeIndex(days).date)
+    # 같은 start 의 지난 "오늘" 항목은 다시 쓰이지 않는다 — 하루 한 항목씩 늘지 않게, 디스크와 같은
+    # 기준(:data:`_CAL_DISK_KEEP_DAYS`)으로 지운다(감사 L14).
+    stale_before = t - timedelta(days=_CAL_DISK_KEEP_DAYS)
+    for k in [k for k in _CAL_MEMO if k[0] == s and k[1] < stale_before]:
+        del _CAL_MEMO[k]
     _CAL_MEMO[(s, t)] = (cal, math.inf if fresh else time.monotonic() + _STALE_TTL)
     return cal
+
+
+def _prune_calendar_disk(cache: ColumnStore, start: date, today: date) -> None:
+    """``start@오늘`` 달력 키 가운데 오늘보다 :data:`_CAL_DISK_KEEP_DAYS` 일 넘게 지난 것을 지운다.
+
+    지운 키를 다른 프로세스가 읽던 중이면 그쪽은 :func:`trading_calendar` 가 DB 로 다시 읽는다.
+    키 이름이 ``start@YYYY-MM-DD`` 꼴이 아니면 건드리지 않는다.
+
+    Args:
+        cache: 달력 열 캐시.
+        start: 달력 첫날(키 앞부분).
+        today: 방금 쓴 키의 "오늘".
+    """
+    cutoff = today - timedelta(days=_CAL_DISK_KEEP_DAYS)
+    prefix = f"{start.isoformat()}@"
+    base = cache.path(f"{prefix}{today.isoformat()}").parent
+    for p in base.glob(f"{prefix}*"):
+        try:
+            day = date.fromisoformat(p.name[len(prefix) :])
+        except ValueError:
+            continue
+        if p.is_dir() and day < cutoff:
+            shutil.rmtree(p, ignore_errors=True)
