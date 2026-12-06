@@ -158,7 +158,7 @@ def _same(a: Any, b: Any) -> bool:
         if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
             return True
         return bool(a == b)
-    except Exception:  # noqa: BLE001 — 비교 불가 타입은 다르다
+    except Exception:  # 의도적 광범위 except — 비교 불가 타입은 다르다
         return False
 
 

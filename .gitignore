@@ -4,6 +4,9 @@ __pycache__/
 dist/
 .pytest_cache/
 .ruff_cache/
+# DB DSN·API 키 — data.db.resolve_dsn 이 cwd 부터 위로 .env 를 찾는다
+.env
+.env.*
 
 # 에이전트 스킬 본체는 skills-lock.json 으로 복원한다(본체는 .agents/skills/, .claude/skills/ 는 링크): npx skills experimental_install -a claude-code
 .claude/skills/

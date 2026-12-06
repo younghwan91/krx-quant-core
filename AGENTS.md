@@ -40,7 +40,7 @@ uvx pre-commit run --all-files           # ruff·yaml/toml·버전 네 곳. 전�
 uv run kqc pins                          # ~/git/<소비레포> 의 핀·lock 표. 뒤처진 레포가 있으면 exit 1
 ```
 
-CI(`.github/workflows/ci.yml`)는 lint·release-check·3.11~3.13 × `[dev,fast,portfolio]`·numba 없는 `[dev]` 잡을 따로 돈다 —
+CI(`.github/workflows/ci.yml`)는 lint·release-check·3.11~3.13 × `[dev,fast,portfolio,opt]`·numba 없는 `[dev]` 잡을 따로 돈다 —
 numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `typecheck`(mypy) 잡은 아직 보고만 한다 — 타입 힌트 PR #45 뒤 오류 0 이
 되면 스텝의 `continue-on-error` 를 지우고 ruleset 필수 체크에 `typecheck` 를 더한다. ruff·mypy 핀을 올릴 땐 ci.yml·
 `.pre-commit-config.yaml`·이 문서·CONTRIBUTING.md 를 같이. `git push` 때 전역 pre-push 훅이 ci.yml 을 로컬에서 다시 돌려 몇 분 걸린다

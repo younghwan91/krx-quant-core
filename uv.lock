@@ -492,14 +492,16 @@ opt = [
 ]
 portfolio = [
     { name = "cvxpy" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "cmaes", marker = "extra == 'dev'", specifier = "==0.13.1" },
     { name = "cmaes", marker = "extra == 'evo'", specifier = "==0.13.1" },
     { name = "cvxpy", marker = "extra == 'portfolio'", specifier = ">=1.5" },
-    { name = "kiwoom-client", specifier = ">=0.4.0" },
+    { name = "kiwoom-client", specifier = ">=0.4.0,<0.6" },
+    { name = "krx-quant-core", extras = ["evo"], marker = "extra == 'dev'" },
     { name = "numba", marker = "extra == 'fast'", specifier = ">=0.60" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "optuna", marker = "extra == 'opt'", specifier = ">=4.0" },
@@ -507,6 +509,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], marker = "extra == 'db'", specifier = ">=3.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.16.2" },
+    { name = "scipy", marker = "extra == 'portfolio'" },
 ]
 provides-extras = ["dev", "fast", "db", "opt", "evo", "portfolio"]
 

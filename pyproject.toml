@@ -18,7 +18,8 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
     "Natural Language :: Korean",
-    "Operating System :: OS Independent",
+    # data.store·execution.oms 가 모듈 최상위에서 fcntl(POSIX 전용)을 import 한다.
+    "Operating System :: POSIX",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
@@ -31,13 +32,18 @@ classifiers = [
 ]
 dependencies = [
     # 호가단위 표의 정본은 kiwoom-client 에 있다 — 여기서 다시 정의하지 않는다.
-    "kiwoom-client>=0.4.0",
+    # 상한: market/ticks·backtest/lob/ticks 가 kiwoom_client.tick_size 의 비공개 _TICK_BANDS·_TOP_TICK 을
+    # 읽는다. 상류가 이 이름을 바꾸면 소비자마다 import krx_quant_core.market 이 깨진다. 0.5.0(PyPI 최신,
+    # 2026-11-21)까지 두 이름이 그대로임을 확인했다 — 그래서 <0.6. kiwoom-client 0.6 이 나오면 확인 뒤
+    # 상한을 올려 코어를 릴리스한다. 근본 해결(공개 TICK_BANDS)은 ROADMAP R12.
+    "kiwoom-client>=0.4.0,<0.6",
     "numpy>=1.24",
     "pandas>=2.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "ruff==0.16.2", "cmaes==0.13.1"]
+# cmaes 핀은 [evo] 한 곳에만 둔다 — dev 는 자기 참조로 받는다.
+dev = ["pytest>=8.0", "ruff==0.16.2", "krx-quant-core[evo]"]
 # 초 격자 호가 리플레이 커널(backtest.lob) 가속. 없으면 같은 커널을 파이썬으로 돌린다.
 fast = ["numba>=0.60"]
 # 실행 기록 Postgres 색인(runtime.runindex). 없으면 JSONL 만 쓴다.
@@ -47,7 +53,8 @@ opt = ["optuna>=4.0"]
 # research.evolve 최적화기 백엔드(CMAwM·CatCMAwM). FastCMAwM 은 이 버전의 내부를 가정한다 — 다른 버전이면 라이브러리 ask/tell 로 폴백.
 evo = ["cmaes==0.13.1"]
 # portfolio.optimize — 제약 평균-분산(볼록 QP + 3/2 제곱 충격). 없으면 optimize() 호출 때 안내 예외.
-portfolio = ["cvxpy>=1.5"]
+# scipy 는 optimize 가 직접 쓴다(cvxpy 의존으로 깔리지만 선언해 둔다).
+portfolio = ["cvxpy>=1.5", "scipy"]
 
 [project.scripts]
 kqc = "krx_quant_core.runtime.cli:main"
@@ -78,7 +85,8 @@ target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "W", "UP", "B"]
+# RUF100: 켜지지 않은 규칙의 noqa·쓰이지 않는 noqa 를 막는다(AUDIT L21).
+select = ["E", "F", "I", "W", "UP", "B", "RUF100"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

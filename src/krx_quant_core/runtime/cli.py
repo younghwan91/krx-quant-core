@@ -130,7 +130,10 @@ def remote_script(repo: str, sha: str, cmd: Sequence[str]) -> str:
     if not cmd:
         raise ValueError("empty command")
     short = sha[:12]
-    keys = "|".join(_ENV_KEYS)
+    # .env 줄을 셸로 평가하지 않는다 — 값 속 $(...)·백틱·; 가 simnode 에서 실행되면 안 된다.
+    # 첫 '=' 앞이 키, 뒤 전부가 값(base64 끝의 '=' 도 그대로). 값 양끝의 짝 맞는 따옴표 한 겹과
+    # CRLF 의 \r 만 벗긴다(data.db.resolve_dsn 이 .env 를 읽는 방식과 같은 쪽).
+    patterns = "|".join(f"{k}=*" for k in _ENV_KEYS)
     quoted = " ".join(shlex.quote(c) for c in cmd)
     return f"""set -euo pipefail
 REPO="$HOME/git/{repo}"
@@ -147,7 +150,18 @@ fi
 uv sync -q --frozen --all-extras 2>/dev/null || uv sync -q --frozen
 ENVF="$HOME/git/quant-airflow/.env"
 if [ -r "$ENVF" ]; then
-  set -a; eval "$(grep -E '^({keys})=' "$ENVF")"; set +a
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      {patterns}) ;;
+      *) continue ;;
+    esac
+    k="${{line%%=*}}"; v="${{line#*=}}"; v="${{v%$'\\r'}}"
+    case "$v" in
+      \\"*\\") v="${{v#\\"}}"; v="${{v%\\"}}" ;;
+      \\'*\\') v="${{v#\\'}}"; v="${{v%\\'}}" ;;
+    esac
+    export "$k=$v"
+  done < "$ENVF"
 fi
 export KQC_RUNS_ROOT="$REPO"
 LOG="$LOGDIR/{repo}-{short}-$(date +%Y%m%d-%H%M%S).log"

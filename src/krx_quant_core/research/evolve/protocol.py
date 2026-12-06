@@ -402,7 +402,7 @@ class Seal:
         Raises:
             ValueError: ``days`` 가 오름차순이 아니거나 봉인 날짜가 (첫날, 끝날] 밖일 때.
         """
-        import pandas as pd  # noqa: PLC0415
+        import pandas as pd  # 지연 import
 
         idx = pd.DatetimeIndex(days)
         if not idx.is_monotonic_increasing:
@@ -508,7 +508,7 @@ def provenance(repo: Path | str | None = None, modules: Sequence[Any] = ()) -> d
         try:
             out["git_head"] = git_head(repo)
             out["git_dirty"] = git_dirty(repo)
-        except Exception as e:  # noqa: BLE001 — 출처 기록이 실행을 막지 않는다
+        except Exception as e:  # 의도적 광범위 except — 출처 기록이 실행을 막지 않는다
             out["git_error"] = str(e)
     if modules:
         h = hashlib.sha256()

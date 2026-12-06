@@ -50,7 +50,7 @@ def _cmaes() -> ModuleType:
         ImportError: cmaes 가 설치돼 있지 않을 때.
     """
     try:
-        import cmaes  # noqa: PLC0415
+        import cmaes  # 지연 import
     except ImportError as e:  # pragma: no cover - 설치 안내
         raise ImportError('research.evolve 최적화기는 cmaes 가 필요하다: '
                           'pip install "krx-quant-core[evo]"') from e
@@ -130,7 +130,7 @@ def _fast_stats() -> tuple[Callable[..., Any], Callable[..., Any]]:
     global _STATS
     if _STATS is not None:
         return _STATS
-    from cmaes import _stats  # noqa: PLC0415
+    from cmaes import _stats  # 지연 import
 
     chi_py = _jit_chi2(_stats.chi2_ppf.pyfunc) or _stats.chi2_ppf.pyfunc
     cdf_py = _stats.norm_cdf.pyfunc
@@ -203,7 +203,7 @@ def _make_fast_cls() -> type:
         ``cmaes.CMAwM`` 을 상속한 ``_FastCMAwM`` 클래스.
     """
     cmaes = _cmaes()
-    from cmaes import _cmawm, _stats  # noqa: PLC0415
+    from cmaes import _cmawm, _stats  # 지연 import
 
     fast_ok = cmaes.__version__ in _FAST_VERSIONS
     no_scipy = _cmawm.chi2_ppf is _stats.chi2_ppf
@@ -342,7 +342,7 @@ def _make_fast_cls() -> type:
 _FAST_CLS = None
 
 
-def FastCMAwM(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 — 클래스처럼 쓰는 공장
+def FastCMAwM(*args: Any, **kwargs: Any) -> Any:  # 클래스처럼 쓰는 공장(대문자 이름)
     """``cmaes.CMAwM`` 과 같은 인자. ``ask_batch(k)`` 를 더 가진 가속판.
 
     Args:

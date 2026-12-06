@@ -97,7 +97,7 @@ def optuna_search(
         record_trial(label, cfg, logs_dir=logs_dir)
         try:
             metrics = objective(cfg)
-        except Exception as exc:  # noqa: BLE001 — 한 config 가 죽어도 study 는 계속 돈다
+        except Exception as exc:  # 의도적 광범위 except — 한 config 가 죽어도 study 는 계속 돈다
             rows.append({**cfg, "error": repr(exc)})
             return float("nan")  # optuna 가 이 trial 을 FAIL 로 표시하고 다음으로 넘어간다
         if metric not in metrics:

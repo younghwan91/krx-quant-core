@@ -242,7 +242,7 @@ class OrderResult:
             주문 로그 레코드(dict).
         """
         return {
-            "ts": (ts or datetime.now()).isoformat(sep=" ", timespec="seconds"),  # noqa: DTZ005
+            "ts": (ts or datetime.now()).isoformat(sep=" ", timespec="seconds"),  # naive 로컬 시각
             "side": self.intent.side,
             "code": self.intent.code,
             "name": self.intent.code_names.get(self.intent.code, ""),
