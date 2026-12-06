@@ -11,6 +11,7 @@ import math
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from krx_quant_core.backtest.crosssectional import (
     rank_ic,
@@ -192,3 +193,126 @@ def test_staggered_delisting_exit_realises_loss():
                                        adv_floor=0, start_index=40, delisting_exit=True)
     assert {"book", "bench", "n_universe"} <= set(p1.columns)
     assert p1["book"].sum() < p0["book"].sum()
+
+
+# --- rank_tilt_backtest / rank_ic 의 delisting_exit (swing-it 재검증 사전등록 A2) ---------------
+
+
+def _delist_panel():
+    """손으로 계산하는 3종목 × 6일 패널.
+
+    0번(신호 1위)은 2일 종가 90 을 마지막으로 3일에 사라지고, 5일에 다시 값(200)이 있다 — 5일 값은
+    t=0 리밸런스의 청산일(3일) **뒤** 가격이라 쓰면 안 되고, t=2 리밸런스에선 진입일(3일) 가격이
+    없으니 진입하면 안 된다(앞으로 채운 90 으로 진입하는 것도 안 된다).
+    """
+    nan = np.nan
+    C = np.array([
+        [100.0, 100.0, 90.0, nan, nan, 200.0],
+        [100.0, 100.0, 100.0, 110.0, 110.0, 110.0],
+        [100.0, 100.0, 100.0, 100.0, 100.0, 100.0],
+    ])
+    sig = np.tile(np.array([[3.0], [2.0], [1.0]]), (1, C.shape[1]))
+    V = np.full_like(C, 1e6)
+    dates = pd.bdate_range("2020-01-01", periods=C.shape[1]).strftime("%Y-%m-%d").tolist()
+    return C, V, sig, dates
+
+
+# horizon=2, start_index=0 → 리밸런스 t=0(진입 1일·청산 3일), t=2(진입 3일·청산 5일) 두 번.
+_DELIST_KW = dict(horizon=2, adv_floor=0, cost_one_way=0.0, min_names=2, start_index=0,
+                  long_only=True, top_n=1)
+
+
+def test_rank_tilt_delisting_exit_default_keeps_old_survivor_universe():
+    """기본값(False)은 기존 동작 — 청산일 종가가 없는 0번을 t=0 에서 미리 뺀다."""
+    C, V, sig, dates = _delist_panel()
+    p0, _ = rank_tilt_backtest(C, V, sig, dates, **_DELIST_KW)
+    p_false, _ = rank_tilt_backtest(C, V, sig, dates, **_DELIST_KW, delisting_exit=False)
+    pd.testing.assert_frame_equal(p0, p_false)
+    # t=0: 북 = 1번(+10%), 벤치 = (1번, 2번) 평균 +5% → 초과 +5%. t=2: 1번·2번 둘 다 0.
+    assert p0["gross"].tolist() == [pytest.approx(0.05), pytest.approx(0.0)]
+    assert p0["turnover"].tolist() == [1.0, 0.0]
+
+
+def test_rank_tilt_delisting_exit_keeps_held_name_and_exits_at_last_close():
+    """True 면 0번이 t=0 북에 남고 마지막 관측 종가(2일 90)로 −10% 청산된다."""
+    C, V, sig, dates = _delist_panel()
+    p1, _ = rank_tilt_backtest(C, V, sig, dates, **_DELIST_KW, delisting_exit=True)
+    # t=0: 북 = 0번 −10%(청산일 뒤 5일 값 200 이 아니라 2일 90), 벤치 = (−10%, +10%, 0) 평균 0.
+    assert p1["gross"].iloc[0] == pytest.approx(-0.1)
+    # t=2: 0번은 진입일(3일) 가격이 없어 진입하지 않는다 — 채운 90 으로 들어가면 +122% 였다.
+    assert p1["gross"].iloc[1] == pytest.approx(0.0)
+    # 북이 0번 → 1번으로 통째로 바뀐다(회전율 2).
+    assert p1["turnover"].tolist() == [1.0, 2.0]
+
+
+def test_rank_tilt_delisting_exit_no_entry_without_t_plus_1_price():
+    """t+1 가격이 없는 종목은 신호가 1위여도 적격이 아니다 — 적격 수로 확인."""
+    C, V, sig, dates = _delist_panel()
+    kw = {**_DELIST_KW, "min_names": 3}
+    # t=0 은 0번 포함 3종목이라 통과, t=2 는 0번이 빠져 2종목 < 3 → 건너뛴다.
+    p1, _ = rank_tilt_backtest(C, V, sig, dates, **kw, delisting_exit=True)
+    assert p1["date"].tolist() == [dates[0]]
+    # 기본값은 t=0 에서도 0번을 빼므로 두 리밸런스 모두 건너뛴다.
+    p0, _ = rank_tilt_backtest(C, V, sig, dates, **kw)
+    assert p0.empty
+
+
+def test_rank_tilt_delisting_exit_noop_without_missing_prices():
+    """가격 결측이 없으면 True 와 기본값이 비트 단위로 같다(달러중립·롱온리 둘 다)."""
+    C, V, sig, dates = _panels()
+    for extra in ({}, {"long_only": True}, {"long_only": True, "top_n": 5}):
+        p0, s0 = rank_tilt_backtest(C, V, sig, dates, horizon=20, adv_floor=0,
+                                    start_index=40, **extra)
+        p1, s1 = rank_tilt_backtest(C, V, sig, dates, horizon=20, adv_floor=0,
+                                    start_index=40, delisting_exit=True, **extra)
+        pd.testing.assert_frame_equal(p0, p1, check_exact=True)
+        assert s0.keys() == s1.keys()
+        for key in s0:  # NaN(손실 구간 없음 → payoff_ratio)끼리도 같다고 본다
+            assert s0[key] == s1[key] or (math.isnan(s0[key]) and math.isnan(s1[key]))
+
+
+def test_rank_ic_delisting_exit_noop_without_missing_prices():
+    C, V, sig, dates = _panels()
+    kw = dict(horizon=20, adv_floor=0, start_index=40, return_series=True)
+    r0 = rank_ic(C, V, sig, dates, **kw)
+    r1 = rank_ic(C, V, sig, dates, **kw, delisting_exit=True)
+    assert r0["ic_dates"] == r1["ic_dates"]
+    assert np.array_equal(r0["ic"], r1["ic"])
+    assert r0["ic_mean"] == r1["ic_mean"] and r0["ic_nw_t"] == r1["ic_nw_t"]
+
+
+def _ic_on(sig_col: np.ndarray, ret: np.ndarray, keep: np.ndarray) -> float:
+    a = pd.Series(sig_col[keep]).rank().to_numpy()
+    b = pd.Series(ret[keep]).rank().to_numpy()
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+def test_rank_ic_delisting_exit_uses_last_close_and_skips_missing_entry():
+    """보유 중 폐지 종목은 마지막 종가 수익으로 IC 에 들어가고, t+1 가격이 없으면 빠진다."""
+    C, V, sig, dates = _panels(n_days=200)
+    C = C.copy()
+    k, h = int(np.argmax(sig[:, 0])), 20
+    C[k, 90:100] = C[k, 89] * 0.5   # 정리매매 반토막
+    C[k, 100:] = np.nan             # 100일 폐지
+    kw = dict(horizon=h, adv_floor=0, start_index=40, return_series=True)
+    r0 = rank_ic(C, V, sig, dates, **kw)
+    r1 = rank_ic(C, V, sig, dates, **kw, delisting_exit=True)
+    ic0 = dict(zip(r0["ic_dates"], r0["ic"], strict=True))
+    ic1 = dict(zip(r1["ic_dates"], r1["ic"], strict=True))
+    assert ic0.keys() == ic1.keys()
+
+    # t=85: 진입 86일엔 가격이 있고 청산 106일엔 없다 → 99일 종가로 청산한 수익으로 들어간다.
+    t = 85
+    ret = C[:, t + 1 + h] / C[:, t + 1] - 1.0
+    ret[k] = C[k, 99] / C[k, t + 1] - 1.0
+    everyone = np.ones(C.shape[0], bool)
+    assert ic1[dates[t]] == pytest.approx(_ic_on(sig[:, t], ret, everyone))
+    survivors = everyone.copy()
+    survivors[k] = False
+    assert ic0[dates[t]] == pytest.approx(_ic_on(sig[:, t], ret, survivors))
+    assert ic1[dates[t]] != pytest.approx(ic0[dates[t]])
+
+    # t=99: 진입 100일 가격이 없다 → 두 경로 모두 k 를 뺀다(앞으로 채운 진입가를 쓰지 않는다).
+    assert ic1[dates[99]] == ic0[dates[99]]
+    # 폐지와 무관한 날(청산일 < 100)은 그대로다.
+    assert ic1[dates[60]] == ic0[dates[60]]

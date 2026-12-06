@@ -34,7 +34,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | H6 | High | numpy 정수·날짜 config 가 시행 원장 쓰기에서 죽어 `final=True` 의 OOS 가 기록 없이 소진된다 | `stats/trials.py:81`, `runtime/runs.py:128-131` | 지금 실패하는 입력만 | **반영** |
 | M1 | Medium | `OrderManager` 에 잠금이 없다 — 타이머 `sync()` 배선에서 내 체결이 foreign 으로 새거나 두 번 반영된다 | `execution/oms.py:263-271, 380-385` | 없음 | `fills_verified=True` 전 필수 |
 | M2 | Medium | 손익 NaN 하나가 그날 손실한도·이익반납 킬을 끈다 | `risk/killswitch.py:115-141` | NaN 입력만 | **반영** |
-| M3 | Medium | `rank_tilt_backtest` 가 미래 수익 존재 여부로 유니버스를 고른다(생존 편향) | `backtest/crosssectional.py:107-108` | 옵트인 | 제안 |
+| M3 | Medium | `rank_tilt_backtest` 가 미래 수익 존재 여부로 유니버스를 고른다(생존 편향) | `backtest/crosssectional.py:107-108` | 옵트인 | **반영(옵트인)** |
 | M4 | Medium | `staggered_tranche_backtest` 가 신호와 같은 종가에 진입할 수 있다 | `backtest/crosssectional.py:226-238` | 옵트인 | 제안 |
 | M5 | Medium | `normalize_code("005930_NX")` → `"5930NX"` | `market/codes.py:214-225` | `_` 포함 입력만 | 실서버 확인 후 |
 | M6 | Medium | `risk_inputs._load` 가 범주형 code 를 버려 문자열 수백만 개를 정렬한다 | `data/risk_inputs.py:360-362` | 없음 | 제안 |
@@ -147,6 +147,9 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 - 문제: 리밸런스일 `t` 의 적격 집합이 `np.isfinite(fwd(t+1, horizon))` — 보유 기간 안에 폐지·청산일 거래정지된 종목을
   `t` 이후 정보로 북·벤치마크에서 뺀다(낙관 편향). `staggered_tranche_backtest` 엔 옵트인 `delisting_exit` 이 있는데 여기엔 없다.
 - 계약: swing-it 발표 수치가 걸려 있어 **옵트인**만.
+- 반영(2026-12-07, swing-it 재검증 사전등록 A2): `rank_tilt_backtest`·`rank_ic` 의 `delisting_exit=False` 인자.
+  아래 초안과 달리 적격은 `t+1` 진입가 존재로 정하고(채운 진입가로 들어가지 않는다), 청산일 가격이 없을 때만
+  `t+1`~청산일의 마지막 관측 종가로 청산한다. 기본값은 기존 숫자 그대로다.
 
 ```diff
      age: np.ndarray | None = None,

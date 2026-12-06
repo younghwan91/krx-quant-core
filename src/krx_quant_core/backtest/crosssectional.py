@@ -82,6 +82,31 @@ def _trailing_adv(V: np.ndarray, nD: int, adv_window: int, like: np.ndarray) -> 
     return adv
 
 
+def _exit_at_last_close(
+    ret: np.ndarray, C: np.ndarray, C_ff: np.ndarray, entry: int, exit_: int
+) -> np.ndarray:
+    """청산일 종가가 없는 종목의 수익을 마지막 관측 종가 청산으로 채운다(``delisting_exit``).
+
+    진입일(``entry``)엔 가격이 있고 청산일(``exit_``)엔 없는 종목 = 보유 중 상장폐지 또는
+    청산일 거래정지. 그 종목은 ``C_ff[:, exit_]`` — ``exit_`` 까지의 마지막 관측 종가, 진입일
+    가격이 있으니 ``[entry, exit_]`` 구간의 값 — 로 청산한 것으로 본다. 청산일 **뒤** 가격은
+    쓰지 않고, 진입 가격은 원래 ``C[:, entry]`` 그대로다(앞으로 채운 낡은 가격으로 진입하지 않는다).
+
+    Args:
+        ret: ``C[:, exit_] / C[:, entry] - 1`` 수익 배열. 제자리에서 고친다.
+        C: ``code × date`` 가격 패널.
+        C_ff: ``C`` 를 행 방향으로 앞으로 채운 패널(:func:`_ffill_axis1_nb`).
+        entry: 진입 열 인덱스.
+        exit_: 청산 열 인덱스.
+
+    Returns:
+        고친 ``ret`` (같은 객체).
+    """
+    gone = np.isfinite(C[:, entry]) & ~np.isfinite(C[:, exit_])
+    ret[gone] = C_ff[gone, exit_] / C[gone, entry] - 1.0
+    return ret
+
+
 def rank_tilt_backtest(
     close: np.ndarray,
     trade_value: np.ndarray,
@@ -99,6 +124,7 @@ def rank_tilt_backtest(
     borrow_cost_annual: float = 0.0,
     top_n: int = 0,
     age: np.ndarray | None = None,
+    delisting_exit: bool = False,
 ) -> tuple[pd.DataFrame, PeriodSummary]:
     """순위 가중 달러중립(또는 롱온리 초과수익) 북, 측정 비용 차감.
 
@@ -124,6 +150,15 @@ def rank_tilt_backtest(
         top_n: ``long_only`` 일 때 0 보다 크면 상위 N 동일가중.
         age: ``code × date`` 공시 경과일 패널; ``fresh_days>0`` 일 때만 본다.
             ``None`` → 전부 NaN(신선도 게이트 없음).
+        delisting_exit: 보유 중 상장폐지·청산일 거래정지 종목을 어떻게 다룰지
+            (:func:`staggered_tranche_backtest` 의 같은 이름 인자와 같은 의미).
+
+            기본 ``False`` 는 기존 동작이다: 적격 조건에 청산일(``t+1+horizon``) 종가 존재가
+            들어 있어, 보유 기간 안에 폐지·정지될 종목을 ``t`` 이후 정보로 북과 벤치마크에서
+            미리 뺀다(생존 편향, 낙관 쪽).
+            ``True`` 면 적격은 ``isfinite(signal[t]) & isfinite(close[t+1]) & adv[t] >= adv_floor``
+            로만 정하고, 청산일 종가가 없으면 ``t+1`` 이후 청산일까지의 마지막 관측 종가로
+            청산한다. 정리매매 자체를 못 판 경우는 반영되지 않으므로 이 역시 낙관 쪽 하한이다.
 
     Returns:
         ``(periods, summary)`` — periods 열은 ``date, gross, turnover, net``,
@@ -137,6 +172,8 @@ def rank_tilt_backtest(
     nD = len(dates)
 
     adv = _trailing_adv(V, nD, adv_window, C)
+    # 폐지 청산가: 각 시점까지의 마지막 관측 종가(행 방향 forward-fill). 꺼져 있으면 안 만든다.
+    C_ff = _ffill_axis1_nb(np.asarray(C, dtype=np.float64)) if delisting_exit else None
 
     def fwd(t: int, h: int) -> np.ndarray:
         """``t`` 종가 → ``t+h`` 종가 수익률. 범위를 넘으면 NaN.
@@ -159,6 +196,10 @@ def rank_tilt_backtest(
             sig = np.where(age[:, t] <= fresh_days, sig, np.nan)
         ok = np.isfinite(sig)
         ret = fwd(t + 1, horizon)  # t+1 진입 — 같은 종가 look-ahead 방지
+        if C_ff is not None:
+            # 청산일 가격 대신 진입일 가격만 요구한다. 채운 뒤의 ret 는 C[t+1] 이 유한(양수)일
+            # 때만 유한하므로 아래 isfinite(ret) 는 isfinite(C[t+1]) 과 같다(0 가격만 더 거른다).
+            ret = _exit_at_last_close(ret, C, C_ff, t + 1, t + 1 + horizon)
         ok &= np.isfinite(ret)
         if adv_floor > 0:
             ok &= adv[:, t] >= adv_floor
@@ -348,6 +389,7 @@ def rank_ic(
     n_regimes: int = 4,
     age: np.ndarray | None = None,
     return_series: bool = False,
+    delisting_exit: bool = False,
 ) -> RankICResult:
     """신호 vs 선행수익의 일별 횡단면 순위 IC + Newey-West t + 국면별 분해.
 
@@ -370,6 +412,10 @@ def rank_ic(
         n_regimes: 국면 분할 수.
         age: ``code × date`` 공시 경과일 패널. None 이면 전부 NaN.
         return_series: 참이면 일별 IC 열과 날짜를 덧붙인다.
+        delisting_exit: :func:`rank_tilt_backtest` 의 같은 인자와 같은 의미. 기본 ``False`` 는
+            청산일(``t+1+horizon``) 종가가 있는 종목만 IC 에 넣는다(기존 동작). ``True`` 면 적격은
+            ``t+1`` 종가 존재로 정하고, 청산일 종가가 없는 종목의 선행수익은 ``t+1`` 이후 청산일까지의
+            마지막 관측 종가로 잰다.
 
     Returns:
         ``{"ic_mean", "ic_nw_t", "n_days", "frac_positive", "regimes"}``
@@ -382,6 +428,7 @@ def rank_ic(
         age = np.full_like(yoy, np.nan)
     nD = len(dates)
     adv = _trailing_adv(V, nD, adv_window, C)
+    C_ff = _ffill_axis1_nb(np.asarray(C, dtype=np.float64)) if delisting_exit else None
 
     ics: list[float] = []
     ic_dates: list[str] = []
@@ -393,6 +440,9 @@ def rank_ic(
         if adv_floor > 0:
             ok &= adv[:, t] >= adv_floor
         ret = C[:, t + 1 + horizon] / C[:, t + 1] - 1.0
+        if C_ff is not None:
+            # rank_tilt_backtest 와 같다 — 채운 뒤 isfinite(ret) == isfinite(C[t+1]).
+            ret = _exit_at_last_close(ret, C, C_ff, t + 1, t + 1 + horizon)
         ok &= np.isfinite(ret)
         if ok.sum() < _MIN_IC_NAMES:
             continue

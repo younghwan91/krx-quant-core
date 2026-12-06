@@ -20,9 +20,9 @@ swing-it `engine/sim_crosssectional.py` 를 **수치 동일**로 옮겼다(루�
 
 | 이름 | 시그니처(키워드 기본값) | 반환 | 예외 | 비고 |
 |---|---|---|---|---|
-| `rank_tilt_backtest` | `(close, trade_value, signal, dates, *, horizon=40, adv_floor=5000.0, adv_window=20, cost_one_way=0.0023, min_names=30, start_index=130, fresh_days=0, long_only=False, borrow_cost_annual=0.0, top_n=0, age=None)` | `(periods DataFrame[date, gross, turnover, net], summary dict)` | `IndexError`(패널 열 < `len(dates)`) | |
+| `rank_tilt_backtest` | `(close, trade_value, signal, dates, *, horizon=40, adv_floor=5000.0, adv_window=20, cost_one_way=0.0023, min_names=30, start_index=130, fresh_days=0, long_only=False, borrow_cost_annual=0.0, top_n=0, age=None, delisting_exit=False)` | `(periods DataFrame[date, gross, turnover, net], summary dict)` | `IndexError`(패널 열 < `len(dates)`) | |
 | `staggered_tranche_backtest` | `(close, trade_value, signal, dates, *, horizon=60, step=20, top_n=40, adv_floor=20000.0, adv_window=20, start_index=130, min_names=20, cap_array=None, cap_rank=None, delisting_exit=False)` | `(periods[date, gross, turnover, net, book, bench, n_universe], summary)` | `ZeroDivisionError`(`step=0`, `horizon // step`) | net == gross |
-| `rank_ic` | `(close, trade_value, signal, dates, *, horizon=40, adv_floor=5000.0, adv_window=20, start_index=130, fresh_days=0, n_regimes=4, age=None, return_series=False)` | dict `{ic_mean, ic_nw_t, n_days, frac_positive, regimes[, ic, ic_dates]}` | `ZeroDivisionError`(`n_regimes=0`), `TypeError`(라벨이 문자열 아님 + regimes) | |
+| `rank_ic` | `(close, trade_value, signal, dates, *, horizon=40, adv_floor=5000.0, adv_window=20, start_index=130, fresh_days=0, n_regimes=4, age=None, return_series=False, delisting_exit=False)` | dict `{ic_mean, ic_nw_t, n_days, frac_positive, regimes[, ic, ic_dates]}` | `ZeroDivisionError`(`n_regimes=0`), `TypeError`(라벨이 문자열 아님 + regimes) | |
 | `_ffill_axis1_nb` | njit `(C f64[nC, nD]) -> f64[nC, nD]` | 행 방향 전방채움 | — | 사적 |
 | `_trailing_adv` | `(V, nD, adv_window, like) -> ndarray` | 당일 제외 후행 평균 | — | 사적 |
 
