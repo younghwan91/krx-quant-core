@@ -220,6 +220,12 @@ def _asof_shares(
         if i < 0:
             continue
         best_d = None
+        # 받아들인 판을 (첫 열, 값, 기준일) 구간으로 모은 뒤 구간마다 한 번 쓴다 — 행마다 남은 꼬리
+        # 전체를 다시 쓰면 종목당 판 수 × T 번 쓴다(감사 M7). ``a`` 오름차순이라 뒤 판이 앞 판의
+        # 꼬리를 덮던 결과와 같고, 같은 ``a`` 는 마지막 판이 남는다.
+        seg_a: list[int] = []
+        seg_v: list[float] = []
+        seg_r: list[int] = []
         for a, d, v in zip(
             g["a"].to_numpy(),
             g["d"].to_numpy(),
@@ -229,8 +235,15 @@ def _asof_shares(
             # 옛 기준일의 늦은 정정은 더 최신 기준일 값을 덮지 않는다(같은 기준일 정정은 덮는다).
             if best_d is None or d >= best_d:
                 best_d = d
-                out[i, a:] = v
-                ref[i, a:] = _days(d)
+                if seg_a and seg_a[-1] == a:
+                    seg_v[-1], seg_r[-1] = v, _days(d)
+                else:
+                    seg_a.append(int(a))
+                    seg_v.append(v)
+                    seg_r.append(_days(d))
+        for a0, a1, v, r in zip(seg_a, [*seg_a[1:], len(dates)], seg_v, seg_r, strict=True):
+            out[i, a0:a1] = v
+            ref[i, a0:a1] = r
     return out, ref
 
 
@@ -400,6 +413,9 @@ def _ttm_panel(
         if i < 0:
             continue
         state: dict[tuple[int, int], tuple[float, float]] = {}
+        # :func:`_asof_shares` 와 같은 구간 쓰기(감사 M7) — 같은 ``a`` 는 마지막 행의 TTM 이 남는다.
+        seg_a: list[int] = []
+        seg_v: list[float] = []
         for a, per, ni, nip in zip(
             g["a"].to_numpy(), g["period"].astype(str), g["netinc"].to_numpy(np.float64),
             g["netinc_prior"].to_numpy(np.float64), strict=True,
@@ -409,7 +425,14 @@ def _ttm_panel(
             except ValueError:
                 continue
             state[(y, q)] = (ni, nip)
-            out[i, a:] = _ttm(state)
+            if seg_a and seg_a[-1] == a:
+                seg_v[-1] = _ttm(state)
+            else:
+                seg_a.append(int(a))
+                seg_v.append(_ttm(state))
+        ends = [*seg_a[1:], len(dates)] if seg_a else []  # 전부 건너뛴 종목은 쓰지 않는다
+        for a0, a1, v in zip(seg_a, ends, seg_v, strict=True):
+            out[i, a0:a1] = v
     return out
 
 
@@ -502,8 +525,9 @@ def _load(
     """
     equities = _equity_codes(conn)
     bars = load_daily_bars(lo, b, adjusted=True, conn=conn)
-    bars = bars[bars["code"].astype(str).isin(equities)]
-    bars = bars.assign(code=bars["code"].astype(str))
+    # 범주형 그대로 거른다 — 정렬된 범주라 daily_panel 이 정수 코드 빠른 길을 타고, 문자열로 풀면
+    # 수백만 행 문자열 정렬을 한다(감사 M6). 패널은 같다(tests/data/test_risk_inputs_perf.py).
+    bars = bars[bars["code"].isin(equities)]
     panel = daily_panel(bars, ("close", "trade_value"))
     codes, dates = panel.codes, panel.dates
     close = panel.array("close")
