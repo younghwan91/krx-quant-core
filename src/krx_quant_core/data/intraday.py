@@ -446,7 +446,11 @@ def _from_db(
         )
     df = fetch_frame(conn, _select(spec, day, codes), names, dtypes=dtypes, timestamps=("ts",))
     cat = df["code"].astype("category").cat
-    code = np.asarray(cat.categories, dtype="<U6")[cat.codes.to_numpy()]
+    # 행마다 ``<U6`` 문자열(24B/행, 190만 틱 → 45MB)을 만들지 않고 정수 순위로 비교한다(감사 L11).
+    # 순위는 ``<U6`` 로 자른 범주의 정렬 순서라 문자열 비교와 답이 같다(자른 뒤 같아지는 범주는 같은
+    # 순위, 결측 코드 −1 은 옛 색인처럼 마지막 범주).
+    ucat, rank = np.unique(np.asarray(cat.categories, dtype="<U6"), return_inverse=True)
+    code = rank.astype(np.int32)[cat.codes.to_numpy()]
     del cat
     ts_full = df["ts"].to_numpy("datetime64[us]")
     ts = ts_full.astype("datetime64[s]")
@@ -460,7 +464,7 @@ def _from_db(
         raise ValueError(f"{spec.name} {day}: rows are not ordered by code")
     starts = np.flatnonzero(np.r_[True, code[1:] != code[:-1]]) if len(code) else np.zeros(0, int)
     out: dict[str, Any] = {
-        "codes": code[starts].astype("<U6"),
+        "codes": ucat[code[starts]].astype("<U6"),
         "ptr": np.r_[starts, len(code)].astype(np.int64),
         "sec": sec.astype(np.int32),
     }
