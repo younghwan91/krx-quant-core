@@ -649,12 +649,12 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | D5 | `portfolio/optimize.py:368, 390-395` | 거래정지 종목 하나가 종목 상한을 넘겨 들고 있으면 전체 문제가 infeasible — 아무것도 리밸런스하지 않는다 |
 | D6 | `risk/disclosure.py:160-174, 341-348` | 부분문자열 매칭이 "…지정해제"를 HARD 로 분류해 보유 중 강제 청산 신호를 낼 수 있다(dart.db 제목 전수 대조 필요) |
 | D7 | `risk/factor_model.py:363-366, 687` | 쌍별 결측 공분산 F 가 반정부호를 보장하지 않는데 `optimize._factor_root` 는 1e-10 으로 거부한다 |
-| D8 | `backtest/drift.py:47-54` | `intraday_overnight` 가 종가 > 0·부호 붙은 키움 가격을 거르지 않는다 |
+| D8 | `backtest/drift.py:47-54` | `intraday_overnight` 가 종가 > 0·부호 붙은 키움 가격을 거르지 않는다 — **반영**(옵트인 `abs_prices`·`mask_close`, #58) |
 | D9 | `data/daily.py:255-256`, `data/intraday.py:397-400`, `data/store.py:82-89` | `code_idx`·`codes` 를 두 번 따로 읽어 동시 캐시 교체 때 세대가 섞이면 종목 라벨이 틀린다 |
 | D10 | `data/daily.py:130-144` | 일봉 캐시 지문이 count·max(date)·close·volume 만 본다 — open/high/low/trade_value 정정은 영영 안 잡힌다 |
 | D11 | `data/intraday.py:123-125, 367-375` | 지난 날은 행이 하나라도 있으면 완결로 보고 캐시 — 부분 수집일이 굳는다 |
-| D12 | `stats/matched_null.py:103, 113, 148-160` | 값에 NaN 이 있으면 그 클러스터를 뽑은 부트스트랩 회차가 통째로 버려져 CI 표본이 조용히 바뀐다 |
-| D13 | `costs/model.py:156, 171` | `side` 를 검증하지 않아 `"SELL"` 이 아닌 값(`"S"`, `"SELL "`)이 전부 매수 — 세금 0 으로 낙관 |
+| D12 | `stats/matched_null.py:103, 113, 148-160` | 값에 NaN 이 있으면 그 클러스터를 뽑은 부트스트랩 회차가 통째로 버려져 CI 표본이 조용히 바뀐다 — **반영**(옵트인 `nan_policy="omit"`, `MatchedAlpha.n_boot_dropped`, #58) |
+| D13 | `costs/model.py:156, 171` | `side` 를 검증하지 않아 `"SELL"` 이 아닌 값(`"S"`, `"SELL "`)이 전부 매수 — 세금 0 으로 낙관 — **반영**(BUY/SELL 밖은 `ValueError`, #58) |
 | D14 | `runtime/gitstate.py:80-83` | 상대경로 `trials_dir` 가 `KQC_RUNS_ROOT` 를 무시 — `kqc run` 일회용 worktree 에 원장이 쌓여 DSR 의 N 이 준다 — **반영(#56)** |
 | D15 | `runtime/oos.py:106-108` | OOS 정의가 없는 label(오타)이면 `final=True` 가 사전등록 확인 없이 몇 번이든 통과한다 — **#56 에서 경고(`OOSUndefinedWarning`), v0.11.0 에서 거부** |
 | D16 | `risk/killswitch.py:103` | 과거 날짜 입력에도 일일 상태를 리셋해 같은 날의 킬이 풀릴 수 있다 — **반영**(#50, 기본 동작으로 과거 날짜 무시) |

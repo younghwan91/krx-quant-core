@@ -10,6 +10,12 @@
   같은 날의 트레이드와 대조를 통째로 복원 추출한다(날 안의 관측은 독립이 아니다).
 
 판정하지 않는다. "CI 하한 > 0" 같은 통과 기준은 사전등록 문서가 쓴다.
+
+**NaN 값.** 기본(``nan_policy="propagate"``)은 이식 원본 그대로다: 값 하나가 NaN 이면 그
+클러스터 합이 NaN 이 되고, 그 클러스터를 한 번이라도 뽑은 부트스트랩 회차가 통째로 NaN 이 되어
+분위 계산(``nanpercentile``)에서 **조용히 빠진다** — CI 가 "그 날을 안 뽑은 회차"의 분포로
+바뀐다(AUDIT D12). ``nan_policy="omit"`` 은 비유한 관측을 먼저 빼고 계산한다. NaN 이 없는 입력은
+두 정책이 같은 숫자를 낸다. :class:`MatchedAlpha` 의 ``n_boot_dropped`` 가 버려진 회차 수를 싣는다.
 """
 
 from __future__ import annotations
@@ -20,6 +26,22 @@ from datetime import date, datetime
 
 import numpy as np
 import pandas as pd
+
+_NAN_POLICIES = ("propagate", "omit")
+
+
+def _check_nan_policy(nan_policy: str) -> None:
+    """``nan_policy`` 가 :data:`_NAN_POLICIES` 안인지 확인한다.
+
+    Args:
+        nan_policy: 검사할 값.
+
+    Raises:
+        ValueError: 알 수 없는 값일 때.
+    """
+    if nan_policy not in _NAN_POLICIES:
+        raise ValueError(f"nan_policy must be one of {_NAN_POLICIES}, got {nan_policy!r}")
+
 
 __all__ = [
     "MatchedAlpha",
@@ -160,6 +182,7 @@ def cluster_bootstrap_ci(
     seed: int = 0,
     ci: float = 0.95,
     weights: np.ndarray | None = None,
+    nan_policy: str = "propagate",
 ) -> tuple[float, float, np.ndarray]:
     """클러스터(날짜)를 복원 추출해 가중 평균의 분포를 만든다 → ``(lo, hi, boot_means)``.
 
@@ -173,13 +196,24 @@ def cluster_bootstrap_ci(
         seed: 난수 시드.
         ci: 신뢰수준.
         weights: 관측별 가중치. ``None`` 이면 모두 1.
+        nan_policy: ``"propagate"``(기본, 원본 그대로 — NaN 클러스터를 뽑은 회차는 ``boot_means``
+            에서 NaN 이고 분위 계산에서 빠진다) 또는 ``"omit"``(값·가중치가 비유한인 관측을 먼저
+            뺀다). 모듈 설명 참고.
 
     Returns:
         ``(lo, hi, boot_means)``. 클러스터가 2 개 미만이면 ``(nan, nan, 빈 배열)``.
+        버려진 회차 수는 ``(~np.isfinite(boot_means)).sum()``.
+
+    Raises:
+        ValueError: ``nan_policy`` 를 알 수 없을 때.
     """
+    _check_nan_policy(nan_policy)
     values = np.asarray(values, float)
     clusters = np.asarray(clusters)
     w = np.ones(len(values)) if weights is None else np.asarray(weights, float)
+    if nan_policy == "omit":
+        keep = np.isfinite(values) & np.isfinite(w)
+        values, clusters, w = values[keep], clusters[keep], w[keep]
     uniq, inv = np.unique(clusters, return_inverse=True)
     k = len(uniq)
     if k < 2:
@@ -207,6 +241,7 @@ def cluster_bootstrap_diff_ci(
     n_boot: int = 2000,
     seed: int = 0,
     ci: float = 0.95,
+    nan_policy: str = "propagate",
 ) -> tuple[float, float, float, np.ndarray]:
     """두 표본 평균차 ``mean(a) − mean(b)`` — 클러스터(날짜)를 **같이** 재추출.
 
@@ -229,12 +264,23 @@ def cluster_bootstrap_diff_ci(
         n_boot: 부트스트랩 반복 수.
         seed: 난수 시드.
         ci: 신뢰수준.
+        nan_policy: ``"propagate"``(기본, 원본 그대로 — NaN 이 있으면 점추정은 NaN 인데 CI 는
+            NaN 클러스터를 안 뽑은 회차로만 유한하게 나온다) 또는 ``"omit"``(두 표본에서 비유한
+            값을 먼저 뺀다).
 
     Returns:
         ``(차, lo, hi, boot)``. 어느 쪽이든 비면 NaN 과 빈 배열.
+
+    Raises:
+        ValueError: ``nan_policy`` 를 알 수 없을 때.
     """
+    _check_nan_policy(nan_policy)
     a = np.asarray(a, float)
     b = np.asarray(b, float)
+    if nan_policy == "omit":
+        ka, kb = np.isfinite(a), np.isfinite(b)
+        a, a_clusters = a[ka], np.asarray(a_clusters)[ka]
+        b, b_clusters = b[kb], np.asarray(b_clusters)[kb]
     if a.size == 0 or b.size == 0:
         return (np.nan, np.nan, np.nan, np.empty(0))
     ca, cb = _cluster_keys(a_clusters, b_clusters)
@@ -295,6 +341,8 @@ class MatchedAlpha:
         n_clusters: 클러스터(날짜) 수.
         n_unmatched: 짝 없는 트레이드 수.
         by_stratum: strata 조합별 alpha·n 프레임.
+        n_boot_dropped: 평균이 비유한이라 CI 계산에서 빠진 부트스트랩 회차 수(``repr`` 에는
+            안 나온다 — 기존 출력 문자열을 바꾸지 않으려고).
     """
 
     alpha: float
@@ -310,6 +358,8 @@ class MatchedAlpha:
     n_unmatched: int
     #: strata 조합별 alpha·n (층 안 비교 — 어느 층에서 남는지 본다).
     by_stratum: pd.DataFrame = field(default_factory=pd.DataFrame, repr=False)
+    #: CI 계산에서 빠진(평균이 NaN 인) 부트스트랩 회차 수.
+    n_boot_dropped: int = field(default=0, repr=False)
 
 
 def matched_alpha(
@@ -322,6 +372,7 @@ def matched_alpha(
     n_boot: int = 2000,
     seed: int = 0,
     ci: float = 0.95,
+    nan_policy: str = "propagate",
 ) -> MatchedAlpha:
     """alpha = 트레이드 ``value`` 평균 − 매치드 대조 ``value`` 평균, 클러스터 부트스트랩 CI.
 
@@ -338,10 +389,25 @@ def matched_alpha(
         n_boot: 부트스트랩 반복 수.
         seed: 난수 시드.
         ci: 신뢰수준.
+        nan_policy: ``"propagate"``(기본, 원본 그대로) 또는 ``"omit"`` — 트레이드나 대조의
+            ``value`` 가 비유한인 짝(``controls`` 행)을 먼저 뺀다. 대조가 모두 빠진 트레이드는
+            ``n_trades`` 에서 빠지고, 대조 가중치는 남은 짝 수로 다시 맞춘다. 그래서 점추정과 CI 가
+            같은 표본을 본다(기본은 점추정이 pandas ``mean`` 의 NaN 건너뛰기로, CI 는 NaN 회차
+            버리기로 서로 다른 표본을 본다).
 
     Returns:
         alpha·CI·표본 수·층별 결과를 담은 :class:`MatchedAlpha`.
+
+    Raises:
+        ValueError: ``nan_policy`` 를 알 수 없을 때.
     """
+    _check_nan_policy(nan_policy)
+    if nan_policy == "omit" and len(controls):
+        unmatched = controls.attrs.get("unmatched", [])
+        tvals = trades.loc[controls["trade_idx"].to_numpy(), value].astype(float).to_numpy()
+        cvals = pool.loc[controls["control_idx"].to_numpy(), value].astype(float).to_numpy()
+        controls = controls[np.isfinite(tvals) & np.isfinite(cvals)]
+        controls.attrs["unmatched"] = unmatched
     if len(controls) == 0:
         return MatchedAlpha(np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, 0, 0, 0,
                             len(controls.attrs.get("unmatched", [])))
@@ -391,4 +457,5 @@ def matched_alpha(
         n_clusters=int(pd.unique(clus).size),
         n_unmatched=len(controls.attrs.get("unmatched", [])),
         by_stratum=pd.DataFrame(rows),
+        n_boot_dropped=int((~ok).sum()),
     )
