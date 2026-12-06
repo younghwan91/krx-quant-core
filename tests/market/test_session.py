@@ -1,16 +1,20 @@
 """정규장 시각 헬퍼 — scalp-it 에서 옮긴 "형식 오류면 막지 않는다" 규약을 고정한다.
 
 ``past_cutoff`` 는 형식 오류에 ``False``(진입을 막지 않음),
-``in_window`` 는 ``True``(창을 닫지 않음).
-이 규약을 "고치면" 소비 레포 동작이 조용히 바뀐다 — 바꾸려면 새 함수·옵션으로 낸다.
+``in_window`` 는 ``True``(창을 닫지 않음). 형식 오류 = ``parse_hhmm`` 이 거부하는 값.
+제대로 된 HHMM 값에서는 옛 문자열 비교 구현과 결과가 같아야 한다(수치 동일성) —
+``test_*_matches_legacy_on_valid_inputs`` 가 그것을 지킨다.
 """
 
 from __future__ import annotations
 
+import logging
+import random
 from datetime import UTC, datetime, time, timedelta, timezone
 
 import pytest
 
+from krx_quant_core.market import session
 from krx_quant_core.market.session import (
     KST,
     in_regular_session,
@@ -60,7 +64,9 @@ def test_past_cutoff(now, cutoff, expected):
     assert past_cutoff(now, cutoff) is expected
 
 
-@pytest.mark.parametrize("cutoff", ["", "   ", "10시", "ab:cd", "저녁"])
+@pytest.mark.parametrize(
+    "cutoff", ["", "   ", "10시", "ab:cd", "저녁", "930", "9:30", "2400", "0960", "10000"]
+)
 def test_past_cutoff_malformed_does_not_block(cutoff):
     # 형식 오류 → False: 설정 오타 하나로 그날 진입을 다 막지 않는다.
     assert past_cutoff("1430", cutoff) is False
@@ -85,38 +91,116 @@ def test_in_window(now, window, expected):
     assert in_window(now, window) is expected
 
 
-@pytest.mark.parametrize("window", ["", "   ", "0900", "0900~0930"])
-def test_in_window_empty_or_malformed_does_not_block(window):
-    # 빈 창 = 창 없음, 하이픈 없는 형식 오류도 True: 낙점 창을 닫지 않는다.
-    assert in_window("1430", window) is True
-
-
-# ---- 현재 동작 기록(애매한 입력) ------------------------------------------------
-# 아래는 규약이 의도한 동작이라기보다 문자열 비교에서 나오는 지금 동작이다. 바꾸지 않고
-# 기록만 한다 — 바뀌면 소비 레포에 알릴 일이므로 테스트가 먼저 깨지게 둔다(이슈 #36).
-
-
-def test_past_cutoff_three_digit_cutoff_never_fires():
-    # "930" 은 숫자라 형식 검사를 통과하지만 "0931"·"1500" 모두 문자열로 "930" 보다 작다.
-    assert past_cutoff("0931", "930") is False
-    assert past_cutoff("1500", "930") is False
-
-
-def test_in_window_three_digit_bound_compares_as_string():
-    # "930-1000": "0945" < "930"(문자열) 이라 창 안인데도 False.
-    assert in_window("0945", "930-1000") is False
-
-
 @pytest.mark.parametrize(
-    "window,expected",
+    "window",
     [
-        ("0900-", False),  # 끝이 비면 "" 와 비교 → 항상 False(막는다)
-        ("ab-cd", False),  # 하이픈이 있으면 형식 검사 없이 문자열 비교 → 막는다
-        ("-0930", True),  # 시작이 비면 "" <= now 라 끝만 본다
+        "",
+        "   ",
+        "0900",  # 하이픈 없음
+        "0900~0930",
+        "0900-",  # 끝이 빔
+        "-0930",  # 시작이 빔
+        "ab-cd",
+        "930-1000",  # 세 자리 시각
+        "0900-0930-1000",
+        "0900-2400",
     ],
 )
-def test_in_window_hyphenated_malformed_current_behavior(window, expected):
-    assert in_window("0915", window) is expected
+def test_in_window_empty_or_malformed_does_not_block(window):
+    # 빈 창 = 창 없음, 형식 오류도 True: 낙점 창을 닫지 않는다. 창 안팎 어느 시각이든.
+    for now in ("0800", "0915", "1430"):
+        assert in_window(now, window) is True
+
+
+def test_in_window_reversed_is_an_empty_window():
+    # 시작 > 끝 은 읽을 수 있는 값이라 형식 오류가 아니다 — 아무 시각도 안 들어가는 창.
+    assert in_window("0930", "1000-0900") is False
+    assert in_window("1000", "1000-0900") is False
+
+
+def test_malformed_now_does_not_block():
+    assert past_cutoff("나중", "1000") is False
+    assert in_window("나중", "0900-0930") is True
+
+
+# ---- 형식 오류 경고 -------------------------------------------------------------
+
+
+@pytest.fixture
+def fresh_warnings(monkeypatch):
+    monkeypatch.setattr(session, "_warned", set())
+
+
+def test_malformed_values_warn_once_per_value(fresh_warnings, caplog):
+    with caplog.at_level(logging.WARNING, logger=session.__name__):
+        for _ in range(3):  # 매 틱 불려도
+            past_cutoff("1430", "930")
+            in_window("0915", "0900-")
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 2  # 값마다 한 번
+    assert any("'930'" in m for m in messages)
+    assert any("'0900-'" in m for m in messages)
+
+
+def test_valid_and_empty_values_do_not_warn(fresh_warnings, caplog):
+    with caplog.at_level(logging.WARNING, logger=session.__name__):
+        past_cutoff("1430", "1000")
+        past_cutoff("1430", "")
+        in_window("0915", "0900-0930")
+        in_window("0915", "")
+        in_window("0915", "1000-0900")
+    assert caplog.records == []
+
+
+# ---- 수치 동일성: 제대로 된 값에서는 옛 구현과 같다 ------------------------------
+# 옛 구현(0.9.0 까지)은 숫자 문자열을 그대로 비교했다. 형식 오류 처리만 바로잡았고,
+# 제대로 된 HHMM 값의 결과는 한 칸도 바뀌면 안 된다 — 소비 레포 숫자가 여기 달려 있다.
+
+
+def _legacy_past_cutoff(now_hhmm: str, cutoff: str) -> bool:
+    cut = cutoff.strip().replace(":", "")
+    if not cut or not cut.isdigit():
+        return False
+    return now_hhmm.replace(":", "") > cut
+
+
+def _legacy_in_window(now_hhmm: str, window: str) -> bool:
+    if not window.strip():
+        return True
+    try:
+        start, end = (p.strip().replace(":", "") for p in window.split("-", 1))
+        return start <= now_hhmm.replace(":", "") <= end
+    except ValueError:
+        return True
+
+
+ALL_HHMM = [f"{h:02d}{m:02d}" for h in range(24) for m in range(60)]
+
+
+def _colon(hhmm: str) -> str:
+    return f"{hhmm[:2]}:{hhmm[2:]}"
+
+
+def test_past_cutoff_matches_legacy_on_valid_inputs():
+    for cut in ALL_HHMM[::5] + ["0959", "1001", "1529"]:
+        for now in ALL_HHMM:
+            expected = _legacy_past_cutoff(now, cut)
+            assert past_cutoff(now, cut) is expected, (now, cut)
+        assert past_cutoff(_colon("1000"), _colon(cut)) is _legacy_past_cutoff("1000", cut)
+
+
+def test_in_window_matches_legacy_on_valid_inputs():
+    rng = random.Random(36)
+    windows = ["0900-0930", "0900-1000", "0930-0930", "1000-0900", "0000-2359"]
+    windows += [f"{rng.choice(ALL_HHMM)}-{rng.choice(ALL_HHMM)}" for _ in range(300)]
+    for window in windows:
+        for now in ALL_HHMM[::7] + ["0859", "0900", "0930", "0931", "1000", "1001"]:
+            expected = _legacy_in_window(now, window)
+            assert in_window(now, window) is expected, (now, window)
+        start, end = window.split("-")
+        assert in_window("0915", f"{_colon(start)} - {_colon(end)}") is _legacy_in_window(
+            "0915", window
+        )
 
 
 # ---- in_regular_session -------------------------------------------------------

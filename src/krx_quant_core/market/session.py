@@ -5,13 +5,18 @@ daytrade-it 은 ``brokers/base.py`` 와 ``quant_airflow_db_client.py`` 에 ``KST
 
 시각 문자열 헬퍼(``past_cutoff``·``in_window``)는 scalp-it ``realtime/leader_scan.py``
 에서 옮겼다 — 설정 오타 하나로 거래일을 날리지 않도록 **형식 오류는 막지 않는
-쪽**으로 동작하는 규약을 그대로 유지한다.
+쪽**으로 동작하는 규약을 그대로 유지한다. 형식 오류는 ``parse_hhmm`` 이 읽지 못하는
+값 전부다(``"930"``·``"0900-"``·``"ab-cd"`` 포함). 막지 않는 대신 값마다 한 번
+경고 로그를 남겨 오타가 조용히 묻히지 않게 한다.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
+
+_log = logging.getLogger(__name__)
 
 __all__ = [
     "CLOSING_AUCTION_START",
@@ -51,29 +56,64 @@ def parse_hhmm(text: str) -> time:
     return time(int(digits[:2]), int(digits[2:]))
 
 
+_warned: set[tuple[str, str]] = set()
+
+
+def _warn_once(kind: str, value: str, effect: str) -> None:
+    """형식 오류 값마다 한 번만 경고한다 — 매 틱 부르는 루프에서 로그가 넘치지 않게."""
+    key = (kind, value)
+    if key in _warned:
+        return
+    _warned.add(key)
+    _log.warning("%s %r 를 HHMM 시각으로 읽을 수 없다 — %s", kind, value, effect)
+
+
 def past_cutoff(now_hhmm: str, cutoff: str) -> bool:
     """``now_hhmm`` 이 ``cutoff``(예 ``"1000"``)을 **지났나**.
 
-    빈 값이나 형식 오류면 ``False`` — 막지 않는다(오타로 하루를 날리지 않는다).
+    빈 값이면 ``False``(컷오프 없음). 형식 오류(``"930"``·``"10시"`` 등 ``parse_hhmm`` 이
+    거부하는 값)도 ``False`` — 막지 않는다(오타로 하루를 날리지 않는다). 형식 오류는
+    값마다 한 번 경고 로그를 남긴다.
     """
-    cut = cutoff.strip().replace(":", "")
-    if not cut or not cut.isdigit():
+    if not cutoff.strip():
         return False
-    return now_hhmm.replace(":", "") > cut
+    try:
+        cut = parse_hhmm(cutoff)
+    except ValueError:
+        _warn_once("cutoff", cutoff, "컷오프를 걸지 않는다")
+        return False
+    try:
+        now = parse_hhmm(now_hhmm)
+    except ValueError:
+        _warn_once("now", now_hhmm, "컷오프를 걸지 않는다")
+        return False
+    return now > cut
 
 
 def in_window(now_hhmm: str, window: str) -> bool:
     """``now_hhmm`` 이 ``window``(예 ``"0900-0930"``, 양끝 포함) 안인가.
 
-    빈 문자열이면 항상 ``True``(창 없음). 형식 오류도 ``True`` — 막지 않는다.
+    빈 문자열이면 항상 ``True``(창 없음). 형식 오류도 ``True`` — 창을 닫지 않는다.
+    형식 오류는 하이픈이 없거나 양끝 중 하나라도 ``parse_hhmm`` 이 거부하는 값이다
+    (``"0900-"``·``"ab-cd"``·``"930-1000"`` 포함). 값마다 한 번 경고 로그를 남긴다.
+    시작이 끝보다 늦은 창(``"1000-0900"``)은 형식 오류가 아니라 빈 창이다 — 늘 ``False``.
     """
     if not window.strip():
         return True
+    start_text, sep, end_text = window.partition("-")
     try:
-        start, end = (p.strip().replace(":", "") for p in window.split("-", 1))
-        return start <= now_hhmm.replace(":", "") <= end
+        if not sep:
+            raise ValueError("no '-'")
+        start, end = parse_hhmm(start_text), parse_hhmm(end_text)
     except ValueError:
+        _warn_once("window", window, "창을 닫지 않는다")
         return True
+    try:
+        now = parse_hhmm(now_hhmm)
+    except ValueError:
+        _warn_once("now", now_hhmm, "창을 닫지 않는다")
+        return True
+    return start <= now <= end
 
 
 def in_regular_session(ts: datetime) -> bool:
