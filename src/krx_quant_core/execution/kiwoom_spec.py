@@ -29,6 +29,23 @@ scalp-it ``adapters/kiwoom_order.py`` 와 daytrade-it
   스펙에 없는 필드나 빠진 필수 필드는 네트워크 전에 :class:`InvalidOrderBody` 로 막힌다.
 * 주문 바디에는 계좌번호가 **안 들어간다** — 토큰이 계좌에 묶여 있다.
 
+조회 실서버 스모크 — 2026-12-07 02:56 KST, api.kiwoom.com (이슈 #54)
+=================================================================
+
+``scripts/kiwoom_query_smoke.py`` 로 **조회 TR 만**(주문 없음) 불렀다. 가린 응답은
+``tests/execution/data/kiwoom_query_smoke_20261207.json``, 파싱 테스트는
+``tests/execution/test_kiwoom_live_fixtures.py``.
+
+* 확인: ``kt00018``(``qry_tp="1"``, ``dmst_stex_tp="KRX"``·``"NXT"`` 둘 다) — 목록 키
+  :data:`BALANCE_ROWS_KEY`, 보유 4행의 ``stk_cd`` 는 전부 ``"A"`` + 6자리, 거래소 접미(``_NX`` 등)
+  **없음**. ``return_code`` 는 문자열이 아니라 ``int`` 0.
+* 확인: ``ka10075``(``stex_tp="0"``) 목록 키 :data:`UNFILLED_ROWS_KEY`, ``ka10076``
+  (``KiwoomBroker`` 의 조회 바디 그대로) 목록 키 ``cntr`` — 둘 다 ``return_code`` 0, 바디 필드명이
+  거부되지 않았다. 다만 밤이라 **행이 0개**다.
+* **아직 미확인**(장중 재실행 필요): ``ka10075``·``ka10076`` 행의 필드 — 매수/매도 판별
+  (``io_tp_nm`` 등), 체결 수량·단가, 그리고 ``stex_tp="0"`` 행의 ``stk_cd`` 에 NXT 접미가 붙는지.
+  그래서 ``fills_verified=False`` 기본값과 ``normalize_code`` 는 그대로다.
+
 확인 안 된 것 — 시장가 매매구분
 ==============================
 
@@ -122,9 +139,10 @@ PRICE_API_ID = "ka10001"
 UNFILLED_API_ID = "ka10075"
 
 # ----- 응답 리스트 키 ----------------------------------------------------------
-#: ``kt00018`` 보유 리스트. 행의 ``stk_cd`` 는 ``"A041830"`` 처럼 접두가 붙는다.
+#: ``kt00018`` 보유 리스트. 행의 ``stk_cd`` 는 ``"A041830"`` 처럼 접두가 붙는다
+#: (2026-12-07 조회 스모크: ``dmst_stex_tp`` KRX·NXT 모두 접두만, 거래소 접미 없음).
 BALANCE_ROWS_KEY = "acnt_evlt_remn_indv_tot"
-#: ``ka10075`` 미체결 리스트.
+#: ``ka10075`` 미체결 리스트. 키는 2026-12-07 조회 스모크로 확인(행 필드는 미확인 — 빈 목록이었다).
 UNFILLED_ROWS_KEY = "oso"
 
 # ----- 바디 값 -----------------------------------------------------------------

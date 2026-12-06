@@ -259,7 +259,7 @@ L5  research.sweep/optuna ─▶ runtime.{runs, gitstate}, stats.{sharpe, trials
 | `kt10003` | 〃 | 취소 `{dmst_stex_tp, orig_ord_no, stk_cd, cncl_qty}` | `api.order.cancel_order(**body)` | 코드 주석은 "실주문 미확인"이나 2026-11-16 실주문 취소 스모크(rc=0, 미체결 0건)로 필드명 확인 — 주석 갱신 필요 |
 | `kt00018` | `ACCOUNT_PATH` `/api/dostk/acnt` | 계좌평가잔고 `{qry_tp:"1", dmst_stex_tp:"KRX"}` | `api.account.evaluation_balance_detail` | 일부 필드 미검증 |
 | `ka10075` | 〃 | 미체결 `{all_stk_tp, trde_tp, stex_tp}="0"` | `api.account.unfilled_orders` | 매수/매도 판별 필드 미검증 |
-| `ka10076` | 〃 | 체결 `_FILLED_QUERY_BODY`, 목록 키 `cntr` | `api.account.filled_orders` | **미검증** — `fills_verified=False` 면 호출 안 함 |
+| `ka10076` | 〃 | 체결 `_FILLED_QUERY_BODY`, 목록 키 `cntr` | `api.account.filled_orders` | 바디·목록 키는 2026-12-07 조회 스모크로 확인, **행 필드 미검증** — `fills_verified=False` 면 호출 안 함 |
 | `ka00001` | 〃 | 계좌번호 | 상수만(소비 레포용) | — |
 | `ka10001` | `STKINFO_PATH` `/api/dostk/stkinfo` | 현재가 | 상수만 | — |
 

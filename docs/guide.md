@@ -136,6 +136,11 @@ engine.feed(Quote(now_kst(), "005930", 70_000, 70_100))   # 웹소켓 시세 이
   브리프 추정값을 쓴다. 그래서 `KiwoomBroker(fills_verified=False)` 가 기본이고, 이때 `poll_fills`·
   `prime` 은 조회 없이 `[]` 다 — **모의계좌로 실호출 확인 전에는 켜지 말 것.** `OrderManager.sync`
   는 조회 예외를 `poll_fills_failed` 로그로 남기고 `[]` 를 돌려준다(엔진이 매 이벤트 터지지 않게).
+  소비 레포가 `fills_verified=True` 를 켜는 조건은 둘이다 — ① OMS 잠금(ROADMAP R2, #51, 완료),
+  ② 장중 조회 스모크로 `ka10076` 체결 **행** 필드와 `ka10075` 매수/매도 판별 필드를 실응답 픽스처로
+  고정(#54). 2026-12-07 밤 스모크는 목록 키(`cntr`·`oso`)와 조회 바디만 확인했다(행 0개). 코어
+  기본값은 `False` 그대로다. 스모크는 `scripts/kiwoom_query_smoke.py`(조회 TR 만, 주문 TR·토큰 폐기는
+  가드가 막는다, 응답은 가린 뒤에만 저장).
 - **`holdings()`(`kt00018`)·`open_orders()`(`ka10075`)도 전부 검증된 건 아니다.** 특히 `ka10075`
   의 매수/매도 판별 필드(`io_tp_nm`·`sell_tp_nm`·`sell_tp`)는 실호출 미확인이다. 판별 못 한 행은
   버리고(`skipped_rows`), 행이 있는데 전부 버려지면 경고 로그를 남긴다 — 조용히 빈 목록이면 매도

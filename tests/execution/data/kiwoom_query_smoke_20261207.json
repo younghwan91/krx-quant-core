@@ -1,0 +1,289 @@
+{
+  "_note": "scripts/kiwoom_query_smoke.py 출력. 계좌·주문번호·종목코드·종목명·금액·수량은 형식만 남기고 가렸다(0 은 0, 0 아닌 값은 끝자리 1). 응답 코드·구분 텍스트는 원본.",
+  "run_at": "2026-12-07T02:56:43+09:00",
+  "server": "live",
+  "responses": {
+    "kt00018_krx": {
+      "api_id": "kt00018",
+      "request": {
+        "qry_tp": "1",
+        "dmst_stex_tp": "KRX"
+      },
+      "response": {
+        "tot_pur_amt": "000000000000001",
+        "tot_evlt_amt": "000000000000001",
+        "tot_evlt_pl": "000000000000001",
+        "tot_prft_rt": "0.01",
+        "prsm_dpst_aset_amt": "000000000000001",
+        "tot_loan_amt": "000000000000000",
+        "tot_crd_loan_amt": "000000000000000",
+        "tot_crd_ls_amt": "000000000000000",
+        "acnt_evlt_remn_indv_tot": [
+          {
+            "stk_cd": "A005930",
+            "stk_nm": "MASKED",
+            "evltv_prft": "-00000000000001",
+            "prft_rt": "-0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          },
+          {
+            "stk_cd": "A000660",
+            "stk_nm": "MASKED",
+            "evltv_prft": "000000000000001",
+            "prft_rt": "0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          },
+          {
+            "stk_cd": "A035420",
+            "stk_nm": "MASKED",
+            "evltv_prft": "000000000000001",
+            "prft_rt": "0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          },
+          {
+            "stk_cd": "A005380",
+            "stk_nm": "MASKED",
+            "evltv_prft": "-00000000000001",
+            "prft_rt": "-0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          }
+        ],
+        "return_code": 0,
+        "return_msg": "조회가 완료되었습니다"
+      },
+      "response_headers": {
+        "cont-yn": "N"
+      }
+    },
+    "kt00018_nxt": {
+      "api_id": "kt00018",
+      "request": {
+        "qry_tp": "1",
+        "dmst_stex_tp": "NXT"
+      },
+      "response": {
+        "tot_pur_amt": "000000000000001",
+        "tot_evlt_amt": "000000000000001",
+        "tot_evlt_pl": "000000000000001",
+        "tot_prft_rt": "0.01",
+        "prsm_dpst_aset_amt": "000000000000001",
+        "tot_loan_amt": "000000000000000",
+        "tot_crd_loan_amt": "000000000000000",
+        "tot_crd_ls_amt": "000000000000000",
+        "acnt_evlt_remn_indv_tot": [
+          {
+            "stk_cd": "A005930",
+            "stk_nm": "MASKED",
+            "evltv_prft": "-00000000000001",
+            "prft_rt": "-0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          },
+          {
+            "stk_cd": "A000660",
+            "stk_nm": "MASKED",
+            "evltv_prft": "000000000000001",
+            "prft_rt": "0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          },
+          {
+            "stk_cd": "A035420",
+            "stk_nm": "MASKED",
+            "evltv_prft": "000000000000001",
+            "prft_rt": "0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          },
+          {
+            "stk_cd": "A005380",
+            "stk_nm": "MASKED",
+            "evltv_prft": "-00000000000001",
+            "prft_rt": "-0.01",
+            "pur_pric": "000000000000001",
+            "pred_close_pric": "000000000001",
+            "rmnd_qty": "000000000000001",
+            "trde_able_qty": "000000000000001",
+            "cur_prc": "000000000001",
+            "pred_buyq": "000000000000000",
+            "pred_sellq": "000000000000000",
+            "tdy_buyq": "000000000000000",
+            "tdy_sellq": "000000000000000",
+            "pur_amt": "000000000000001",
+            "pur_cmsn": "000000000000001",
+            "evlt_amt": "000000000000001",
+            "sell_cmsn": "000000000000001",
+            "tax": "000000000000001",
+            "sum_cmsn": "000000000000001",
+            "poss_rt": "00.01",
+            "crd_tp": "00",
+            "crd_tp_nm": "",
+            "crd_loan_dt": ""
+          }
+        ],
+        "return_code": 0,
+        "return_msg": "조회가 완료되었습니다"
+      },
+      "response_headers": {
+        "cont-yn": "N"
+      }
+    },
+    "ka10075_all": {
+      "api_id": "ka10075",
+      "request": {
+        "all_stk_tp": "0",
+        "trde_tp": "0",
+        "stex_tp": "0"
+      },
+      "response": {
+        "oso": [],
+        "return_code": 0,
+        "return_msg": " 조회가 완료되었습니다."
+      },
+      "response_headers": {
+        "cont-yn": "N"
+      }
+    },
+    "ka10076_all": {
+      "api_id": "ka10076",
+      "request": {
+        "stk_cd": "",
+        "qry_tp": "0",
+        "sell_tp": "0",
+        "ord_no": "",
+        "stex_tp": "0"
+      },
+      "response": {
+        "cntr": [],
+        "return_code": 0,
+        "return_msg": " 조회가 완료되었습니다."
+      },
+      "response_headers": {
+        "cont-yn": "N"
+      }
+    }
+  }
+}
