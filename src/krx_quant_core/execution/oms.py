@@ -195,6 +195,12 @@ class OrderManager:
       전에 센다). 기본 ``False`` 는 "나간 주문만 센다".
     - ``loss_eps``: 승패 판정에서 ``cum < -loss_eps`` 를 손실로 본다. scalp-it 은 ``1e-9``
       (본전은 승).
+    - ``exit_reserve_own_only``: 청산 가용 수량 = 보유 − 걸린 매도 잔량에서, 보유를 **장부**로
+      셀 때는 걸린 매도도 :attr:`own_orders` 의 것만 뺀다. 기본 ``False`` 는 계좌의 모든 매도
+      잔량을 빼서, 공유 계좌에서 다른 데몬의 매도가 걸려 있으면 내 청산이 "보유 초과"로 막힌다
+      (청산은 막지 않는다는 원칙과 충돌 — AUDIT_MASTER H5). 켜기 전에 재시작 때 이전 세션의
+      주문번호를 :attr:`own_orders` 에 되살려야 한다 — 비어 있으면 재시작 전에 걸어 둔 내
+      매도를 예약하지 못해 같은 포지션을 두 번 청산 주문할 수 있다.
     """
 
     def __init__(
@@ -211,6 +217,7 @@ class OrderManager:
         guard_sells: bool = False,
         count_rejected: bool = False,
         loss_eps: float = 0.0,
+        exit_reserve_own_only: bool = False,
     ) -> None:
         self.broker = broker
         self.guard = guard
@@ -223,6 +230,7 @@ class OrderManager:
         self._guard_sells = guard_sells
         self._count_rejected = count_rejected
         self._loss_eps = float(loss_eps)
+        self._exit_reserve_own_only = exit_reserve_own_only
         #: 이 매니저가 낸 주문번호(정규화). 상태가 SUBMITTED·UNKNOWN 이고 번호가 있는 것.
         self.own_orders: set[str] = set()
         #: 다른 주체(같은 계좌의 다른 데몬·HTS 수동 주문 등)의 체결 — 장부·킬에 반영 안 함.
@@ -309,7 +317,8 @@ class OrderManager:
             return self._finish(self._blocked(intent, f"청산 수량이 1주 미만: {qty}"))
         held = self._held_for_exit(code)
         if held is not None:
-            available = held - self._pending_sell_qty(code)
+            own_only = self._exit_reserve_own_only and self.book.position(code) is not None
+            available = held - self._pending_sell_qty(code, own_only=own_only)
             if qty > available:
                 return self._finish(
                     self._blocked(intent, f"청산 수량이 보유 초과: {qty} > {available}")
@@ -449,13 +458,18 @@ class OrderManager:
             return None
         return broker_pos.qty if broker_pos is not None else 0
 
-    def _pending_sell_qty(self, code: str) -> int:
-        """브로커에 걸린 이 종목 매도 잔량. 조회 실패면 0(예약 없이 내보낸다 — 이유는 위와 같다)."""
+    def _pending_sell_qty(self, code: str, *, own_only: bool = False) -> int:
+        """브로커에 걸린 이 종목 매도 잔량. 조회 실패면 0(예약 없이 내보낸다 — 이유는 위와 같다).
+
+        ``own_only`` 면 :attr:`own_orders` 에 있는 주문의 잔량만 센다.
+        """
         try:
             return sum(
                 o.remaining
                 for o in self.broker.open_orders()
-                if o.code == code and o.side == "sell"
+                if o.code == code
+                and o.side == "sell"
+                and (not own_only or normalize_ord_no(o.ord_no) in self.own_orders)
             )
         except Exception as e:
             self._log_failure("open_orders_failed", code, e)

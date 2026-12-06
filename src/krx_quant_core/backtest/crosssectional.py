@@ -220,6 +220,10 @@ def staggered_tranche_backtest(
         return ok
 
     def book(t: int) -> np.ndarray | None:
+        # t − k·step 이 음수면 numpy 음수 인덱스가 패널 **끝**(미래) 신호를 읽는다 — 트랜치 없음.
+        # start_index ≥ (n_tranches−1)·step 인 입력(기본값 포함)의 출력은 그대로다.
+        if t < 0:
+            return None
         if t in _book_cache:
             return _book_cache[t]
         ok = eligible(t)
