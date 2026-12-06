@@ -39,16 +39,20 @@ from krx_quant_core.execution.schemas import (
     FailureLogRow,
     FillEventRow,
     FillJournalRow,
+    KillStateRow,
     ModifyBody,
+    OmsStateSnapshot,
     OrderBody,
     OrderLogLine,
     OrderLogRow,
     OrderRecord,
     PollFailedLogRow,
+    StateRestoreLogRow,
 )
 from krx_quant_core.research.evolve.protocol import paired_diff, race, summarize
 from krx_quant_core.research.evolve.schemas import PairedDiff, RaceLogRow, SeedSummary
 from krx_quant_core.risk.factor_model import RiskModel, bias_statistic
+from krx_quant_core.risk.killswitch import KillSwitch
 from krx_quant_core.risk.schemas import BiasStatistic, VarianceDecomposition
 from krx_quant_core.runtime import oos, runs
 from krx_quant_core.runtime.gitstate import label_dir
@@ -143,12 +147,14 @@ class _Clock:
         return T0
 
 
-def _oms(broker: PaperBroker, log, book: PositionBook | None = None) -> OrderManager:
+def _oms(
+    broker: PaperBroker, log, book: PositionBook | None = None, **kw: Any
+) -> OrderManager:
     """``tests/execution/test_oms.py`` 와 같은 가드 설정·고정 시계로 만든 매니저."""
     clock = _Clock()
     guard = OrderGuard(OrderGuardConfig(max_qty=10, price_band_pct=0.03), clock=clock)
     book = book if book is not None else PositionBook()
-    return OrderManager(broker, guard=guard, book=book, clock=clock, order_log=log)
+    return OrderManager(broker, guard=guard, book=book, clock=clock, order_log=log, **kw)
 
 
 class _IOFailBook(PositionBook):
@@ -213,6 +219,14 @@ def test_order_log_lines_match_schemas(tmp_path):
     io_om.buy(CODE, 1, 10_000, ref_price=10_000)
     io_broker.on_quote(CODE, T0, bid=9_990, ask=10_000)
     io_om.sync()
+    # 재시작 복원 줄(옵트인 state_path): 없음 → 저장 → 복원, 그리고 손상(error 실림)
+    state = tmp_path / "oms_state.json"
+    st_om = _oms(PaperBroker(), log, state_path=state, kill=KillSwitch())
+    st_om.buy(CODE, 1, 10_000, ref_price=10_000)
+    _oms(PaperBroker(), log, state_path=state, kill=KillSwitch())
+    bad = tmp_path / "bad_state.json"
+    bad.write_text("{", encoding="utf-8")
+    _oms(PaperBroker(), log, state_path=bad)
 
     rows = _jsonl(log)
     orders = [r for r in rows if "event" not in r]
@@ -231,6 +245,8 @@ def test_order_log_lines_match_schemas(tmp_path):
     )
     _check(FailureLogRow, *by_event["holdings_failed"], *by_event["open_orders_failed"])
     _check(PollFailedLogRow, *by_event["poll_fills_failed"])
+    assert [r["status"] for r in by_event["state_restore"]] == ["missing", "restored", "corrupt"]
+    _check(StateRestoreLogRow, *by_event["state_restore"])
 
     # 이벤트 이름도 스키마의 Literal 과 같아야 한다 — 새 이벤트를 내면 스키마에 먼저 적는다.
     assert set(_literal_values(FillEventRow, "event")) == {
@@ -240,17 +256,44 @@ def test_order_log_lines_match_schemas(tmp_path):
     }
     assert set(_literal_values(FailureLogRow, "event")) == {"holdings_failed", "open_orders_failed"}
     assert set(_literal_values(PollFailedLogRow, "event")) == {"poll_fills_failed"}
+    assert set(_literal_values(StateRestoreLogRow, "event")) == {"state_restore"}
     assert set(by_event) == {
         *_literal_values(FillEventRow, "event"),
         *_literal_values(FailureLogRow, "event"),
         *_literal_values(PollFailedLogRow, "event"),
+        *_literal_values(StateRestoreLogRow, "event"),
     }
     assert set(get_args(OrderLogLine)) == {
         OrderLogRow,
         FillEventRow,
         FailureLogRow,
         PollFailedLogRow,
+        StateRestoreLogRow,
     }
+
+
+def test_oms_state_file_matches_schema(tmp_path):
+    """재시작 복원의 정본 — 상태 파일 키가 바뀌면 여기서 막는다(바꾸면 STATE_VERSION 도)."""
+    state = tmp_path / "oms_state.json"
+    broker = PaperBroker()
+    om = _oms(broker, None, state_path=state, kill=KillSwitch())
+    om.buy(CODE, 2, 10_000, ref_price=10_000)
+    broker.on_quote(CODE, T0, bid=9_990, ask=10_000)
+    om.sync()
+    om.sell(CODE, 1, 9_990)
+    broker.on_quote(CODE, T0, bid=9_990, ask=10_000)
+    om.sync()  # 분할 청산 1조각 → open_realized 에 값이 실린다
+    snap = json.loads(state.read_text(encoding="utf-8"))
+    _check(OmsStateSnapshot, snap)
+    _check(KillStateRow, snap["kill"])
+    assert snap["version"] == 1 and snap["day"] == "2026-09-16"
+    assert snap["own_orders"] == ["P000001", "P000002"] and list(snap["open_realized"]) == [CODE]
+    # 킬스위치가 없으면 kill 은 null(키는 남는다).
+    bare = tmp_path / "bare.json"
+    _oms(PaperBroker(), None, state_path=bare).buy(CODE, 1, 10_000, ref_price=10_000)
+    bare_snap = json.loads(bare.read_text(encoding="utf-8"))
+    _check(OmsStateSnapshot, bare_snap)
+    assert bare_snap["kill"] is None
 
 
 def test_position_book_journal_matches_schema(tmp_path):
