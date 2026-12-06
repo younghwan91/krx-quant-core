@@ -12,12 +12,14 @@ def _repo(root: Path, name: str, req: str | None, locked: str | None) -> Path:
     d.mkdir(parents=True)
     deps = [f'"{req}"'] if req else []
     d.joinpath("pyproject.toml").write_text(
-        '[project]\nname = "x"\nversion = "0"\ndependencies = [' + ", ".join(deps) + "]\n"
+        '[project]\nname = "x"\nversion = "0"\ndependencies = [' + ", ".join(deps) + "]\n",
+        encoding="utf-8",
     )
     if locked:
         d.joinpath("uv.lock").write_text(
             'version = 1\n\n[[package]]\nname = "numpy"\nversion = "2.0.0"\n\n'
-            f'[[package]]\nname = "krx-quant-core"\nversion = "{locked}"\n'
+            f'[[package]]\nname = "krx-quant-core"\nversion = "{locked}"\n',
+            encoding="utf-8",
         )
     return d
 

@@ -200,7 +200,9 @@ def test_resolve_dsn(tmp_path, monkeypatch):
     monkeypatch.delenv("KR_QUANT_DB", raising=False)
     monkeypatch.delenv("KQC_ENV_FILE", raising=False)
     (tmp_path / "quant-airflow").mkdir()
-    (tmp_path / "quant-airflow" / ".env").write_text('X=1\nKR_QUANT_DB="postgresql://u:p@h/db"\n')
+    (tmp_path / "quant-airflow" / ".env").write_text(
+        'X=1\nKR_QUANT_DB="postgresql://u:p@h/db"\n', encoding="utf-8"
+    )
     sub = tmp_path / "repo" / "pkg"
     sub.mkdir(parents=True)
     assert D.resolve_dsn(search_from=sub) == "postgresql://u:p@h/db"

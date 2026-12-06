@@ -31,7 +31,7 @@ def repo(tmp_path, monkeypatch):
     subprocess.run([*g, "init", "-q"], check=True)
     subprocess.run([*g, "config", "user.email", "t@example.com"], check=True)
     subprocess.run([*g, "config", "user.name", "t"], check=True)
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     subprocess.run([*g, "add", "a.py"], check=True)
     subprocess.run([*g, "commit", "-qm", "init"], check=True)
     return tmp_path
@@ -86,9 +86,9 @@ def test_second_run_hits_cache(repo, monkeypatch, tmp_path):
     monkeypatch.setenv("KQC_CALL_LOG", str(log))
     configs = grid(thr=[0.1, 0.2, 0.3])
     run_sweep(objective_ok, configs, label="cache1", repo_root=repo, data=DATA, n_jobs=1)
-    assert log.read_text().count("1") == 3
+    assert log.read_text(encoding="utf-8").count("1") == 3
     run_sweep(objective_ok, configs, label="cache1", repo_root=repo, data=DATA, n_jobs=1)
-    assert log.read_text().count("1") == 3  # 두 번째는 캐시 적중 — objective 다시 안 불림
+    assert log.read_text(encoding="utf-8").count("1") == 3  # 두 번째는 캐시 적중 — objective 다시 안 불림
 
 
 def test_trials_ledger_counts_distinct_configs(repo):
@@ -197,7 +197,7 @@ def test_optuna_search_isolates_objective_exceptions(repo):
 
 
 def _calls(log: Path) -> int:
-    return len(log.read_text().splitlines()) if log.exists() else 0
+    return len(log.read_text(encoding="utf-8").splitlines()) if log.exists() else 0
 
 
 def objective_other(cfg: dict) -> dict:
@@ -236,7 +236,7 @@ def test_dirty_tree_skips_cache_read_and_write(repo, monkeypatch, tmp_path):
     configs = grid(thr=[0.1, 0.2])
     run_sweep(objective_ok, configs, label="dirty", repo_root=repo, data=DATA, n_jobs=1)
     assert _calls(log) == 2 and len(_cache_files(tmp_path, "dirty")) == 2
-    (repo / "a.py").write_text("x = 2\n")  # 커밋 안 된 변경 — 같은 sha 인데 코드가 다르다
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")  # 커밋 안 된 변경 — 같은 sha 인데 코드가 다르다
     for _ in range(2):
         run_sweep(
             objective_ok, configs, label="dirty", repo_root=repo, data=DATA, n_jobs=1,

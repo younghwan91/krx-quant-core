@@ -303,7 +303,7 @@ def test_instance_lock_second_acquire_raises(tmp_path):
     first = InstanceLock(path)
     first.acquire()
     try:
-        assert path.read_text().strip() == str(os.getpid())
+        assert path.read_text(encoding="utf-8").strip() == str(os.getpid())
         with pytest.raises(AlreadyRunning, match="이미 실행 중"):
             InstanceLock(path).acquire()
     finally:

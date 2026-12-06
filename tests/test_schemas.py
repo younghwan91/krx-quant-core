@@ -341,7 +341,7 @@ def repo(tmp_path, monkeypatch):
     subprocess.run([*g, "init", "-q"], check=True)
     subprocess.run([*g, "config", "user.email", "t@example.com"], check=True)
     subprocess.run([*g, "config", "user.name", "t"], check=True)
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     subprocess.run([*g, "add", "a.py"], check=True)
     subprocess.run([*g, "commit", "-qm", "init"], check=True)
     return tmp_path

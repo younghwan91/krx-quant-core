@@ -26,7 +26,9 @@ from krx_quant_core.execution import (
 )
 from krx_quant_core.execution import kiwoom_spec as spec
 
-SPEC = json.loads((Path(__file__).parent / "data" / "kiwoom_order_spec_c7a3d25.json").read_text())
+SPEC = json.loads(
+    (Path(__file__).parent / "data" / "kiwoom_order_spec_c7a3d25.json").read_text(encoding="utf-8")
+)
 TRS = SPEC["trs"]
 
 
