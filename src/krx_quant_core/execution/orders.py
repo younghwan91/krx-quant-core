@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from .kiwoom_spec import (
     BUY_API_ID,
@@ -30,6 +30,7 @@ from .kiwoom_spec import (
     TRDE_TP_LIMIT,
     validate_order_body,
 )
+from .schemas import CancelBody, ModifyBody, OrderBody, OrderRecord
 
 __all__ = ["OrderBlocked", "OrderIntent", "OrderResult", "cancel_body", "modify_body"]
 
@@ -44,7 +45,7 @@ class OrderBlocked(Exception):
 
 def cancel_body(
     org_ord_no: str, code: str, qty: int, exchange: str = DEFAULT_EXCHANGE
-) -> dict[str, str]:
+) -> CancelBody:
     """취소(``kt10003``) 바디. 원주문번호 필수, 수량은 문자열(``"0"`` = 잔량 전부).
 
     필드명·순서는 키움 공식 스펙(``Kiwoom-Securities/Kiwoom-REST-API``
@@ -57,7 +58,7 @@ def cancel_body(
     인자 이름 ``org_ord_no`` 는 호출부 호환을 위해 그대로 둔다. 만든 바디는
     :func:`~.kiwoom_spec.validate_order_body` 로 스펙 필드를 확인한 뒤 돌려준다.
     """
-    body = {
+    body: CancelBody = {
         "dmst_stex_tp": exchange,
         "orig_ord_no": str(org_ord_no),
         "stk_cd": code,
@@ -74,14 +75,14 @@ def modify_body(
     price: int,
     exchange: str = DEFAULT_EXCHANGE,
     cond_price: int | None = None,
-) -> dict[str, str]:
+) -> ModifyBody:
     """정정(``kt10002``) 바디. 수량·가격은 문자열(``qty=0`` → ``"0"`` = 잔량 전부 정정).
 
     필드명·순서는 공식 스펙 kt10002 그대로다: ``dmst_stex_tp`` · ``orig_ord_no`` ·
     ``stk_cd`` · ``mdfy_qty`` · ``mdfy_uv`` (+ 선택 ``mdfy_cond_uv``, ``cond_price`` 가
     있을 때만). **실주문으로는 확인 전**이다 — :mod:`.kiwoom_spec` 머리말 참고.
     """
-    body = {
+    body: ModifyBody = {
         "dmst_stex_tp": exchange,
         "orig_ord_no": str(org_ord_no),
         "stk_cd": code,
@@ -114,7 +115,7 @@ class OrderIntent:
             return SELL_API_ID
         raise ValueError(f"알 수 없는 매매구분: {self.side!r}")
 
-    def body(self) -> dict[str, str]:
+    def body(self) -> OrderBody:
         """키움 주문 바디. 수량·가격은 문자열. **지정가만** 낸다."""
         return {
             "dmst_stex_tp": self.exchange,
@@ -124,11 +125,11 @@ class OrderIntent:
             "trde_tp": TRDE_TP_LIMIT,
         }
 
-    def cancel_body(self, org_ord_no: str) -> dict[str, str]:
+    def cancel_body(self, org_ord_no: str) -> CancelBody:
         """이 intent 의 종목·수량·거래소로 만든 취소 바디."""
         return cancel_body(org_ord_no, self.code, self.qty, self.exchange)
 
-    def modify_body(self, org_ord_no: str) -> dict[str, str]:
+    def modify_body(self, org_ord_no: str) -> ModifyBody:
         """이 intent 의 종목·수량·가격·거래소로 만든 정정 바디(수량·가격 = 정정 후 값)."""
         return modify_body(org_ord_no, self.code, self.qty, self.price, self.exchange)
 
@@ -161,8 +162,8 @@ class OrderResult:
             return True
         return self.submitted and self.return_code == 0
 
-    def to_record(self, ts: datetime | None = None) -> dict[str, Any]:
-        """주문 로그 한 줄. **비밀(토큰·계좌번호)은 없다.**
+    def to_record(self, ts: datetime | None = None) -> OrderRecord:
+        """주문 로그 한 줄(:class:`~.schemas.OrderRecord`). **비밀(토큰·계좌번호)은 없다.**
 
         ``ts`` 기본값은 원본 그대로 naive 로컬시각이다(호스트가 KST 라는 가정).
         """

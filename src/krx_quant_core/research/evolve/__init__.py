@@ -37,6 +37,7 @@ from krx_quant_core.research.evolve.protocol import (
     race,
     summarize,
 )
+from krx_quant_core.research.evolve.schemas import PairedDiff, RaceLogRow, SeedSummary
 from krx_quant_core.research.evolve.space import Choice, Ordinal, Real, Space
 
 __all__ = [
@@ -47,10 +48,13 @@ __all__ = [
     "EvoPool",
     "FastCMAwM",
     "Ordinal",
+    "PairedDiff",
+    "RaceLogRow",
     "RaceResult",
     "Real",
     "Seal",
     "SealBreach",
+    "SeedSummary",
     "Space",
     "bipop",
     "block_boot",

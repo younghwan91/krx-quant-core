@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .schemas import FragilityReport, TailRemoval, WinConditional
+
 __all__ = [
     "fragility_report",
     "max_loss_streak",
@@ -25,8 +27,11 @@ __all__ = [
 
 NAN = float("nan")
 
+# "괴물"·꼬리로 보는 상위 승자 수 기본값(monster_share·tail_removal·fragility_report 공통)
+_DEFAULT_TOP_K = 5
 
-def monster_share(R: np.ndarray, *, k: int = 5) -> float:
+
+def monster_share(R: np.ndarray, *, k: int = _DEFAULT_TOP_K) -> float:
     """괴물 의존도 — 총 P&L 중 상위 k 건(최대 승자)이 만든 비중.
 
     총이익의 대부분을 소수 트레이드가 만들면 엣지의 통계적 확신은 낮다.
@@ -60,7 +65,7 @@ def max_loss_streak(
     return int((csum - np.maximum.accumulate(np.where(loss, 0, csum)))[loss].max())
 
 
-def tail_removal(R: np.ndarray, *, k: int = 5) -> dict:
+def tail_removal(R: np.ndarray, *, k: int = _DEFAULT_TOP_K) -> TailRemoval:
     """꼬리제거 민감도 — 상위 k 승자를 빼면 기대값·누적이 얼마나 무너지나.
 
     반환: {k, n, expectancy_full, expectancy_ex(상위k 제거 후), cum_full, cum_ex}.
@@ -88,7 +93,7 @@ def median_trade(R: np.ndarray) -> float:
     return float(np.median(R)) if len(R) else NAN
 
 
-def win_conditional(R: np.ndarray) -> dict:
+def win_conditional(R: np.ndarray) -> WinConditional:
     """승리조건부 분포 — 이길 때 얼마나 이기고, 질 때 얼마나 지나(대개 손절 −1R).
 
     반환: {win_rate, median_win, mean_win, max_win, median_loss}.
@@ -107,7 +112,8 @@ def win_conditional(R: np.ndarray) -> dict:
 
 
 def fragility_report(R: np.ndarray, *, entry: np.ndarray | None = None,
-                     monster_k: int = 5, tail_k: int = 5) -> dict:
+                     monster_k: int = _DEFAULT_TOP_K,
+                     tail_k: int = _DEFAULT_TOP_K) -> FragilityReport:
     """취약성 지표를 한 dict 로 묶는 편의 함수 — 괴물 의존도·연패·꼬리제거·중앙값·승리조건부."""
     R = np.asarray(R, float)
     n = int(np.isfinite(R).sum())

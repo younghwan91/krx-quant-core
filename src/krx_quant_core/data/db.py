@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import io
 import math
-import os
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
@@ -23,14 +22,18 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .. import config
+
 __all__ = ["code_list", "connect", "fetch_frame", "is_postgres", "resolve_dsn", "sql_literal"]
 
-#: DSN 을 담는 환경 변수(세 소비 레포·quant-airflow 공통).
-DSN_ENV = "KR_QUANT_DB"
-#: DSN 을 찾을 .env 파일을 직접 지정하는 환경 변수.
-ENV_FILE_ENV = "KQC_ENV_FILE"
+#: DSN 을 담는 환경 변수(세 소비 레포·quant-airflow 공통). 정의는 :mod:`krx_quant_core.config`.
+DSN_ENV = config.DSN_ENV
+#: DSN 을 찾을 .env 파일을 직접 지정하는 환경 변수. 정의는 :mod:`krx_quant_core.config`.
+ENV_FILE_ENV = config.ENV_FILE_ENV
 
-_DSN_LINE = re.compile(r"^\s*(?:export\s+)?KR_QUANT_DB\s*=\s*(.+?)\s*$", re.M)
+# .env 파일 안의 키 이름은 환경 변수 이름과 같다. re.escape("KR_QUANT_DB") 는 그대로라
+# 패턴 문자열이 예전 리터럴과 한 글자도 다르지 않다.
+_DSN_LINE = re.compile(rf"^\s*(?:export\s+)?{re.escape(DSN_ENV)}\s*=\s*(.+?)\s*$", re.M)
 _CODE = re.compile(r"^[0-9A-Z]{6}$")
 
 
@@ -54,12 +57,12 @@ def resolve_dsn(dsn: str | None = None, *, search_from: Path | str | None = None
     """
     if dsn:
         return dsn
-    env = os.environ.get(DSN_ENV)
+    env = config.db_dsn()  # 빈 문자열은 None — 다음 후보로 넘어간다
     if env:
         return env
     tried: list[str] = [f"${DSN_ENV}"]
-    explicit = os.environ.get(ENV_FILE_ENV)
-    candidates: list[Path] = [Path(explicit).expanduser()] if explicit else []
+    explicit = config.env_file()  # 이미 expanduser 했다. 빈 문자열은 None
+    candidates: list[Path] = [explicit] if explicit is not None else []
     start = Path(search_from) if search_from is not None else Path.cwd()
     for d in [start, *start.resolve().parents]:
         candidates.append(d / ".env")

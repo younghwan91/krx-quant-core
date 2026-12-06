@@ -42,6 +42,7 @@ from . import oos, runindex
 from .gitstate import git_dirty, git_head, label_dir, resolve_trials_dir
 from .host import require_backtest_host
 from .oos import RunRefused
+from .schemas import RunEndRow, RunRecord, RunStartRow
 
 __all__ = ["DataSpec", "Run", "RunRefused", "read_runs", "start_run"]
 
@@ -82,7 +83,7 @@ def _jsonable(obj: Any) -> Any:
     return json.loads(json.dumps(obj, default=str, ensure_ascii=False))
 
 
-def _append(path: Path, row: dict[str, Any]) -> None:
+def _append(path: Path, row: RunStartRow | RunEndRow) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
@@ -131,7 +132,7 @@ def start_run(
     record_trial(label, config, logs_dir=logs_dir)
     run = Run(label=label, run_id=run_id, dir=d, n_trials=count_trials(label, logs_dir=logs_dir))
     path = d / "RUNS.jsonl"
-    start_row = {
+    start_row: RunStartRow = {
         "event": "start",
         "run_id": run_id,
         "label": label,
@@ -174,12 +175,12 @@ def start_run(
         )
 
 
-def read_runs(label: str, *, repo_root: Path | str) -> list[dict[str, Any]]:
+def read_runs(label: str, *, repo_root: Path | str) -> list[RunRecord]:
     """``start``·``end`` 행을 ``run_id`` 로 합친 실행 목록(시작 순, 끝 없으면 status None)."""
     path = label_dir(repo_root, label) / "RUNS.jsonl"
     if not path.exists():
         return []
-    merged: dict[str, dict[str, Any]] = {}
+    merged: dict[str, RunRecord] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             row = json.loads(line)

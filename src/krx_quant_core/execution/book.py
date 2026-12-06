@@ -25,6 +25,7 @@ import pandas as pd
 from krx_quant_core.costs.model import CostModelConfig, KoreanCostModel
 
 from .events import Fill, Holding
+from .schemas import FillJournalRow
 
 __all__ = ["PositionBook"]
 
@@ -172,7 +173,7 @@ class PositionBook:
         return pd.DataFrame(self._trades, columns=_TRADE_COLUMNS)
 
     def _write_journal(self, fill: Fill) -> None:
-        row = {
+        row: FillJournalRow = {
             "ord_no": fill.ord_no,
             "code": fill.code,
             "side": fill.side,

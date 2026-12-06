@@ -5,22 +5,27 @@
 :func:`div` 로 한다 — numba 는 ``error_model="numpy"`` 로 0 나눗셈이 nan/inf 가 되지만
 파이썬 float 는 ``ZeroDivisionError`` 를 던지므로 둘을 맞춘다.
 
-``KRX_QUANT_CORE_DISABLE_NUMBA=1`` 이면 numba 가 깔려 있어도 폴백 경로를 쓴다.
+``KRX_QUANT_CORE_DISABLE_NUMBA=1`` 이면 numba 가 깔려 있어도 폴백 경로를 쓴다. 이 값은
+**import 시점에 한 번** 읽는다(:func:`krx_quant_core.config.numba_disabled`) — 이미 데코레이트한
+커널을 되돌릴 수 없어서다. 바꾸려면 새 프로세스에서.
 """
 
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Callable
 from typing import Any, TypeVar
+
+# config 는 try 밖에서 import 한다 — 안에 두면 config 의 ImportError 가 "numba 없음"으로
+# 삼켜져 조용히 폴백이 켜진다.
+from . import config
 
 F = TypeVar("F", bound=Callable[..., Any])
 
 HAVE_NUMBA: bool
 try:
-    if os.environ.get("KRX_QUANT_CORE_DISABLE_NUMBA"):
-        raise ImportError("disabled by KRX_QUANT_CORE_DISABLE_NUMBA")
+    if config.numba_disabled():
+        raise ImportError(f"disabled by {config.DISABLE_NUMBA_ENV}")
     import numba as _numba
 
     HAVE_NUMBA = True

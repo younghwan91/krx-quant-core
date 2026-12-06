@@ -38,6 +38,11 @@ __all__ = [
 
 Side = Literal["long", "short"]
 
+# Sharpe/Sortino 연환산에 쓰는 연 거래일 수(daytrade-it 산식 그대로)
+_TRADING_DAYS_PER_YEAR = 252
+# 연환산 수익률의 달력일 기준 1년(윤년 평균)
+_DAYS_PER_YEAR = 365.25
+
 
 @dataclass(frozen=True)
 class Trade:
@@ -190,7 +195,7 @@ def performance_metrics(
     total_return_pct = total_pnl / initial_capital
 
     days = (end_date - start_date).days
-    years = days / 365.25
+    years = days / _DAYS_PER_YEAR
 
     if years > 0 and total_return_pct > -1:
         annualized = (1 + float(total_return_pct)) ** (1 / years) - 1
@@ -232,10 +237,20 @@ def performance_metrics(
         if daily_returns:
             avg_return = statistics.mean(daily_returns)
             std_return = statistics.stdev(daily_returns) if len(daily_returns) > 1 else 1
-            sharpe = (avg_return * 252) / (std_return * (252**0.5)) if std_return > 0 else 0
+            sharpe = (
+                (avg_return * _TRADING_DAYS_PER_YEAR)
+                / (std_return * (_TRADING_DAYS_PER_YEAR**0.5))
+                if std_return > 0
+                else 0
+            )
             negative = [r for r in daily_returns if r < 0]
             downside_std = statistics.stdev(negative) if len(negative) > 1 else std_return
-            sortino = (avg_return * 252) / (downside_std * (252**0.5)) if downside_std > 0 else 0
+            sortino = (
+                (avg_return * _TRADING_DAYS_PER_YEAR)
+                / (downside_std * (_TRADING_DAYS_PER_YEAR**0.5))
+                if downside_std > 0
+                else 0
+            )
 
     return PerformanceMetrics(
         total_return=total_pnl,

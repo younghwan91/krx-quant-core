@@ -37,6 +37,7 @@ from .killswitch import (
     KillSwitch,
     KillSwitchConfig,
 )
+from .schemas import BiasStatistic, VarianceDecomposition
 
 __all__ = [
     "DEFAULT_LOOKBACK_DAYS",
@@ -45,6 +46,8 @@ __all__ = [
     "KILL_DAILY_LOSS",
     "KILL_GIVEBACK",
     "KILL_MANUAL",
+    "BiasStatistic",
+    "VarianceDecomposition",
     "DartDisclosureDB",
     "DisclosureDataUnavailable",
     "DisclosureSeverity",

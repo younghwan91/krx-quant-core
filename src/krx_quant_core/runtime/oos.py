@@ -18,11 +18,11 @@ import hashlib
 import json
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 from krx_quant_core.market.session import now_kst
 
 from .gitstate import git_head, label_dir
+from .schemas import FinalLock, OOSDefinition, PreregLock
 
 __all__ = ["OOSLocked", "RunRefused", "check", "define_oos", "lock_prereg", "read_oos"]
 
@@ -35,7 +35,7 @@ class OOSLocked(RunRefused):
     """잠긴 OOS 구간을 최종 평가가 아닌 실행이 읽으려 했다."""
 
 
-def _write_new(path: Path, payload: dict[str, Any], what: str) -> Path:
+def _write_new(path: Path, payload: OOSDefinition | PreregLock | FinalLock, what: str) -> Path:
     if path.exists():
         raise RunRefused(f"{what} already exists: {path} — it cannot be redefined")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +67,7 @@ def define_oos(label: str, start: str, end: str, *, repo_root: Path | str) -> Pa
     )
 
 
-def read_oos(label: str, *, repo_root: Path | str) -> dict[str, Any] | None:
+def read_oos(label: str, *, repo_root: Path | str) -> OOSDefinition | None:
     p = label_dir(repo_root, label) / "OOS.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 

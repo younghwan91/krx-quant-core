@@ -36,6 +36,8 @@ import numpy as np
 from krx_quant_core.runtime.gitstate import git_dirty, git_head
 from krx_quant_core.stats.trials import read_trials, record_trial
 
+from .schemas import PairedDiff, RaceLogRow, SeedSummary
+
 __all__ = [
     "EvoLedger",
     "RaceResult",
@@ -114,7 +116,7 @@ class EvoLedger:
 # 잡음 규칙
 # ---------------------------------------------------------------------------
 
-def summarize(vals: Sequence[float]) -> dict:
+def summarize(vals: Sequence[float]) -> SeedSummary:
     """평균·표준편차(ddof=1, n < 2 면 NaN)·n."""
     a = np.asarray(vals, float)
     return {"mean": float(a.mean()) if len(a) else math.nan,
@@ -132,7 +134,7 @@ def distinguish(a: Sequence[float], b: Sequence[float], k: float = 2.0) -> str |
     return "a" if d > 0 else "b"
 
 
-def paired_diff(a: dict, b: dict) -> dict:
+def paired_diff(a: dict, b: dict) -> PairedDiff:
     """같은 시드 집합 키 위 짝 차이 a − b → 평균·SE(ddof=1)·n(공통 키만)."""
     ks = sorted(set(a) & set(b))
     d = np.array([a[x] - b[x] for x in ks], float)
@@ -146,7 +148,7 @@ class RaceResult:
     scores: dict[str, dict[int, float]]          # 후보 → {시드 오프셋: 메타 적합도}
     alive: list[str]
     eliminated: dict[str, int] = field(default_factory=dict)   # 후보 → 탈락한 라운드(집합 수)
-    log: list[dict] = field(default_factory=list)
+    log: list[RaceLogRow] = field(default_factory=list)
     params: dict = field(default_factory=dict)
 
     @property

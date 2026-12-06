@@ -25,6 +25,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .schemas import BiasStatistic, VarianceDecomposition
+
 __all__ = [
     "FactorReturns",
     "RiskModel",
@@ -42,6 +44,13 @@ __all__ = [
 
 MARKET = "market"
 _MAD_TO_SD = 1.4826  # 정규분포에서 MAD → 표준편차 환산 계수
+# 사이즈 분위 그룹 수 기본값 — 특이분산 사전값(specific_var·specific_var_history·build_risk_model)
+_DEFAULT_N_GROUPS = 10
+# 특이분산을 그룹 사전값 쪽으로 당기는 수축 비율 기본값(같은 세 함수 공통)
+_DEFAULT_SPEC_SHRINK = 0.3
+# bias_statistic 이 보고하는 바이어스 분포의 아래·위 분위
+_BIAS_Q_LO = 0.05
+_BIAS_Q_HI = 0.95
 
 
 # ── 노출 ────────────────────────────────────────────────────────────────────────
@@ -376,9 +385,9 @@ def specific_var(
     U: np.ndarray,
     *,
     half_life: float,
-    shrink: float = 0.3,
+    shrink: float = _DEFAULT_SPEC_SHRINK,
     size: np.ndarray | None = None,
-    n_groups: int = 10,
+    n_groups: int = _DEFAULT_N_GROUPS,
 ) -> np.ndarray:
     """특이수익 ``(N, T)`` → 종목별 특이분산 ``(N,)`` — EWMA 분산을 규모 그룹 평균 쪽으로 수축.
 
@@ -457,9 +466,9 @@ def specific_var_history(
     U: np.ndarray,
     *,
     half_life: float,
-    shrink: float = 0.3,
+    shrink: float = _DEFAULT_SPEC_SHRINK,
     size: np.ndarray | None = None,
-    n_groups: int = 10,
+    n_groups: int = _DEFAULT_N_GROUPS,
 ) -> np.ndarray:
     """날짜마다의 :func:`specific_var` 예측 ``(N, T)`` — 열 ``t`` 는 ``U[:, : t+1]`` 만 쓴 값.
 
@@ -588,7 +597,7 @@ class RiskModel:
         y = self.X.T @ w
         return float(y @ self.F @ y + (w * w) @ self.D)
 
-    def decompose(self, w: np.ndarray) -> dict:
+    def decompose(self, w: np.ndarray) -> VarianceDecomposition:
         """분산 분해 — ``factor_var + specific_var = var(w)``.
 
         ``by_factor[k] = y_k (F y)_k`` (``y = Xᵀw``), 합이 ``factor_var`` 다.
@@ -617,8 +626,8 @@ def build_risk_model(
     cov_half_life: float = 90,
     spec_half_life: float = 90,
     nw_lags: int = 2,
-    spec_shrink: float = 0.3,
-    n_groups: int = 10,
+    spec_shrink: float = _DEFAULT_SPEC_SHRINK,
+    n_groups: int = _DEFAULT_N_GROUPS,
     spec_vra_half_life: float | None = None,
 ) -> RiskModel:
     """``asof_index`` 열까지만 써서 다음 날 수익의 위험모델을 만든다.
@@ -702,7 +711,7 @@ def bias_statistic(
     realized: np.ndarray,
     *,
     window: int | None = None,
-) -> dict:
+) -> BiasStatistic:
     """바이어스 통계 — ``z = realized / pred_sd`` 의 표준편차(ddof=1).
 
     1 = 예측 적중, >1 = 위험 과소예측, <1 = 과대예측.
@@ -743,7 +752,7 @@ def bias_statistic(
     b = np.asarray(vals)
     return {
         "mean": float(b.mean()),
-        "q05": float(np.quantile(b, 0.05)),
-        "q95": float(np.quantile(b, 0.95)),
+        "q05": float(np.quantile(b, _BIAS_Q_LO)),
+        "q95": float(np.quantile(b, _BIAS_Q_HI)),
         "n": int(b.size),
     }
