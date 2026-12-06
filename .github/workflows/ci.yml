@@ -6,9 +6,23 @@ on:
   pull_request:
     branches: [main]
 
+# 워크플로 토큰은 읽기만 — 이 CI 는 아무것도 쓰지 않는다.
+permissions:
+  contents: read
+
+# 같은 PR 에 새 커밋이 오면 앞선 실행을 취소한다. main push 는 run_id 로 그룹이
+# 실행마다 달라 서로 취소·대기시키지 않는다(머지 커밋마다 끝까지 돈다).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# 잡 id(lint·release-check·test·test-no-numba)는 ruleset 필수 체크 이름이다 — 바꾸지 말 것.
+# pip 캐시는 설치가 무거운 잡에만 켠다. 키가 OS·파이썬·pyproject 해시라 3.12 잡끼리
+# 같은 키를 쓴다 — ruff·build 만 까는 잡이 먼저 저장하면 큰 잡이 쓸모없는 캐시를 받는다.
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,6 +34,7 @@ jobs:
   release-check:
     # 버전 네 곳(pyproject·__init__·README·uv.lock)과 sdist 내용 — publish.yml 이 태그 때 다시 본다.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,6 +46,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
@@ -39,6 +55,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       # numba 가속 경로 + numba/폴백 동일성 테스트(서브프로세스)까지 돈다.
       # [portfolio](cvxpy)도 넣어 portfolio.optimize 테스트가 여기서 실제로 돈다(no-numba 잡에선 skip).
       - run: pip install -e ".[dev,fast,portfolio]"
@@ -47,10 +65,41 @@ jobs:
   test-no-numba:
     # [fast] 없이 설치한 소비자 — backtest.lob 가 순수 파이썬 폴백으로 같은 골든을 통과해야 한다.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
       - run: pytest -q
+
+  typecheck:
+    # mypy — 설정은 pyproject [tool.mypy]. 아직 막지 않는다(보고만).
+    # 래칫: 타입 힌트 PR #45 머지 뒤 오류 0 이 되면 아래 continue-on-error 를 지우고
+    # ruleset 필수 체크에 typecheck 를 더한다. 그 전엔 요약의 오류 수가 늘지 않게만 본다.
+    # continue-on-error 는 잡이 아니라 스텝에 둔다: 잡은 초록으로 남고, pre-push 의
+    # ci-local.py 도 스텝 키만 읽어 이 실패로 푸시를 막지 않는다.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # 설치 줄을 test-no-numba 와 똑같이 둔다 — ci-local 이 같은 설치를 한 번만 돈다.
+      - run: pip install -e ".[dev]"
+      - run: pip install mypy==2.4.1
+      - name: mypy src/krx_quant_core
+        continue-on-error: true
+        run: |
+          set +e
+          mypy src/krx_quant_core > mypy.txt 2>&1
+          rc=$?
+          cat mypy.txt
+          { echo '### mypy'; echo; tail -n 1 mypy.txt; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          exit $rc
