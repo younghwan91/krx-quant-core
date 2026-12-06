@@ -18,7 +18,9 @@
 | Medium | 특정 배선·입력에서 틀린 숫자·누락이 나거나, 체감되는 성능 병목 |
 | Low | 견고성·위생·문서. 당장 틀린 결과는 없다 |
 
-**결과: Critical 0 · High 3 · Medium 13 · Low 25.** High 3건(H1~H3)은 PR `fix/audit-critical-high` 에서 반영했다.
+**결과: Critical 0 · High 6 · Medium 13(+ 파일별 심층 리뷰 추가분 17, §7) · Low 24.** High 6건(H1~H6)은 PR
+`fix/audit-critical-high` 에서 반영했다(H5 는 기본값을 바꾸면 재시작 직후 이중 청산 위험이 생겨 옵트인으로).
+H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 나온 것을 오케스트레이터가 다시 확인해 올렸다.
 
 ## 요약 표
 
@@ -27,7 +29,10 @@
 | H1 | High | 주문 로그 쓰기 실패가 이미 나간 주문을 예외로 바꾼다(이중 주문 위험) | `execution/oms.py:508-514` | 없음 | **반영** |
 | H2 | High | `sync` 가 `ValueError` 만 잡아 장부 I/O 오류 시 남은 체결을 잃는다 | `execution/oms.py:386-392` | 없음 | **반영** |
 | H3 | High | `_trailing_adv` 가 호출마다 ≈1.5~2GB 를 일시 복사한다 | `backtest/crosssectional.py:40-45` | 없음(비트 동일) | **반영** |
-| M1 | Medium | `OrderManager` 에 잠금이 없다 — 타이머 `sync()` 배선에서 내 체결이 foreign 으로 샌다 | `execution/oms.py:263-271, 380-385` | 없음 | 제안 |
+| H4 | High | `staggered_tranche_backtest` 가 음수 트랜치 시점으로 패널 끝(미래) 신호를 읽는다 | `backtest/crosssectional.py:226, 237-238` | 음수 시점 입력만 | **반영** |
+| H5 | High | 공유 계좌에서 다른 데몬의 매도 잔량이 내 장부 포지션 청산을 막는다 | `execution/oms.py:307-313, 437-447` | 옵트인 | **반영(옵트인)** |
+| H6 | High | numpy 정수·날짜 config 가 시행 원장 쓰기에서 죽어 `final=True` 의 OOS 가 기록 없이 소진된다 | `stats/trials.py:81`, `runtime/runs.py:128-131` | 지금 실패하는 입력만 | **반영** |
+| M1 | Medium | `OrderManager` 에 잠금이 없다 — 타이머 `sync()` 배선에서 내 체결이 foreign 으로 새거나 두 번 반영된다 | `execution/oms.py:263-271, 380-385` | 없음 | `fills_verified=True` 전 필수 |
 | M2 | Medium | 손익 NaN 하나가 그날 손실한도·이익반납 킬을 끈다 | `risk/killswitch.py:115-141` | NaN 입력만 | 제안 |
 | M3 | Medium | `rank_tilt_backtest` 가 미래 수익 존재 여부로 유니버스를 고른다(생존 편향) | `backtest/crosssectional.py:107-108` | 옵트인 | 제안 |
 | M4 | Medium | `staggered_tranche_backtest` 가 신호와 같은 종가에 진입할 수 있다 | `backtest/crosssectional.py:226-238` | 옵트인 | 제안 |
@@ -40,7 +45,8 @@
 | M11 | Medium | optuna 경로가 CI 에서 한 번도 돌지 않는다 | `.github/workflows/ci.yml:44,55` | 없음 | 제안 |
 | M12 | Medium | kiwoom-client 비공개 속성을 읽는데 핀 상한이 없다 | `market/ticks.py:56-58`, `pyproject.toml` | 없음 | 제안 |
 | M13 | Medium | `stats.cv.fold_consistency` 가 `status`·`bent`(bool) 판정성 키를 돌려준다 | `stats/cv.py` | 계약 해석 | 결정 필요 |
-| L1~L25 | Low | 아래 §1~§4 | | | 제안 |
+| L2~L25 | Low | 아래 §1~§4 (L1 은 H6 으로 올림) | | | 제안 |
+| D1~D17 | Medium | 파일별 심층 리뷰 추가 항목 | §7 | | 제안 |
 
 ---
 
@@ -85,7 +91,10 @@
 - 문제: `engine.py` 는 `fills_verified=True` 데몬에 "2초마다 `oms.sync()`" 타이머를 권한다. 웹소켓 경로의 `buy()` POST 가 날아가는
   동안 타이머 스레드의 `poll_fills()` 가 그 체결을 받으면, `_finish` 가 `own_orders` 에 넣기 **전**이라 `foreign_fills` 로 분류되고
   커서는 넘어가 다시 나오지 않는다 → 실포지션이 장부·킬 밖으로 빠진다.
-- 확신: 개연 — 타이머 스레드 배선 + `fills_verified=True`(현재 미검증이라 꺼져 있음)일 때만.
+- 확신: 개연 — 타이머 스레드 배선 + `fills_verified=True`(현재 미검증이라 꺼져 있음)일 때만. 심층 리뷰(G5)는 같은 경합으로
+  두 스레드가 같은 누적 체결을 읽어 **한 체결을 두 번 반영**하는 경로도 찾았다(`EngineCore.feed` 가 이벤트마다 `sync()` 를
+  부르고 타이머도 부르는 경우, `kiwoom_broker.py:429, 448`). G5 는 High 로 냈으나 `fills_verified=False` 기본에서는 경로가
+  닫혀 있어 Medium 으로 두고, **`fills_verified=True` 를 켜기 전 필수**로 로드맵에 묶었다.
 - 패치: 공개 표면 직렬화(제출이 진행 중인 조회 한 번(~100ms)을 기다리는 비용).
 
 ```diff
@@ -188,16 +197,69 @@
      text = "".join(ch for ch in text if ch.isalnum())
 ```
 
-### L1 [Low] trials 원장 쓰기에 `default=str` 이 없다
+### H4 [High] `staggered_tranche_backtest` 의 음수 트랜치 시점 — 반영
 
-- 위치: `stats/trials.py:81`(지문 48 은 `default=str`), 경로 `research/sweep.py:245`, `runtime/runs.py:131`
-- 문제: `run_sweep(grid(x=np.arange(3)))` 의 `np.int64`, config 의 `date` 가 `json.dumps` 에서 `TypeError` → 스윕이 `start_run` 안에서
-  `status=failed`. 부수: `np.int64(5)` 의 지문이 int `5` 가 아니라 문자열 `"5"` 와 같다.
+- 위치: `backtest/crosssectional.py:226`(루프), `237-238`(`book(t - k * step)`)
+- 문제: `start_index < (n_tranches−1)·step` 이면 `t − k·step` 이 음수가 되고 `sig_m[:, 음수]` 가 numpy 음수 인덱스로 패널
+  **끝** 열(미래) 신호를 읽는다. 예: `horizon=60, step=20, start_index=30` → 첫 리밸런스가 `t=−10` 북을 짠다. 예외·경고 없이
+  look-ahead 가 수익에 섞인다. 기본값(`start_index=130`)과 swing-it 패리티 호출(`start_index=grid[0]`, 하네스는 `tj < t0` 를 건너뜀)은 안전하다.
+- 등급 근거: 조용한 미래 정보 누수는 연구 결론을 뒤집는다 → High(심층 리뷰 G2, 오케스트레이터 재확인).
+- 계약: 음수 시점이 생기는 입력에서만 출력이 바뀐다(그 출력은 미래 정보였다). 유효 입력은 그대로.
+
+```diff
+     def book(t: int) -> np.ndarray | None:
++        if t < 0:
++            return None
+         if t in _book_cache:
+```
+
+- 회귀 테스트: `tests/backtest/test_crosssectional_no_future_tranche.py`(마지막 리밸런스일 뒤 신호를 바꿔도 결과 동일).
+
+### H6 [High] 시행 원장 쓰기의 `TypeError` 가 OOS 를 소진한다 — 반영 (구 L1)
+
+- 위치: `stats/trials.py:81`(지문 48 은 `default=str`), 경로 `runtime/runs.py:128`(`oos.check(final=True)` → `FINAL.lock`) → `:131`(`record_trial`)
+- 문제: config 에 `np.int64`·`date` 가 있으면 `json.dumps` 가 `TypeError`. `final=True` 실행은 `FINAL.lock` 을 **먼저** 쓰므로
+  `RUNS.jsonl` 에 아무 흔적 없이 그 label 의 단 한 번 OOS 가 영구히 소진된다. `run_sweep(grid(x=np.arange(3)))` 도 objective 를
+  한 번도 못 돌리고 실패한다. 1차 감사는 Low 로 냈으나 되돌릴 수 없는 OOS 소진 경로라 High(심층 리뷰 G7).
+- 계약: 지금 실패하는 입력만 바뀐다. 직렬화되는 행은 바이트 그대로. 값은 지문과 같은 규칙(`default=str`)으로 문자열이 된다.
+  순서를 바꾸는(원장 먼저) 수정은 거부된 실행까지 N 에 세게 되어 택하지 않았다.
 
 ```diff
 -        lines.append(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
 +        lines.append(json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
 ```
+
+- 회귀 테스트: `tests/stats/test_trials_nonjson_config.py`.
+
+### H5 [High] 공유 계좌에서 다른 데몬의 매도 잔량이 내 청산을 막는다 — 반영(옵트인)
+
+- 위치: `execution/oms.py:307-313`(`available = held - _pending_sell_qty`), `437-447`(`_pending_sell_qty`)
+- 문제: 보유는 **내 장부**(`_held_for_exit` 가 장부 우선)인데, 예약은 **계좌의 모든** 매도 잔량이다. 장부 5주, 같은 계좌 다른
+  데몬의 매도 10주가 걸려 있으면 `available = −5` → 내 청산이 "보유 초과"로 막힌다. "청산은 막지 않는다" 원칙이 기본 설정
+  (`own_orders_only=True` = 공유 계좌 전제)에서 깨진다.
+- 왜 옵트인인가: 기본값을 "내 주문만 예약"으로 바꾸면 `own_orders` 는 메모리에만 있어 **재시작 직후** 이전 세션이 걸어 둔 내
+  매도를 예약하지 못한다 → 같은 포지션을 두 번 청산 주문할 수 있다(이 예약이 막으려던 사고). 그래서 새 인자
+  `exit_reserve_own_only=False` 를 열고, 켜는 쪽(소비 레포)이 시작 때 이전 주문번호를 `own_orders` 에 되살리게 했다.
+  보유를 브로커 잔고로 셀 때(장부에 없음)는 켜도 계좌 전체 예약을 유지한다.
+
+```diff
++        exit_reserve_own_only: bool = False,
+@@ def sell
+-            available = held - self._pending_sell_qty(code)
++            own_only = self._exit_reserve_own_only and self.book.position(code) is not None
++            available = held - self._pending_sell_qty(code, own_only=own_only)
+@@ def _pending_sell_qty
+-    def _pending_sell_qty(self, code: str) -> int:
++    def _pending_sell_qty(self, code: str, *, own_only: bool = False) -> int:
+@@
+-                if o.code == code and o.side == "sell"
++                if o.code == code
++                and o.side == "sell"
++                and (not own_only or normalize_ord_no(o.ord_no) in self.own_orders)
+```
+
+- 후속: `own_orders` 영속화(주문 로그에서 복원)를 코어가 제공하면 기본값을 바꿀 수 있다.
+- 회귀 테스트: `tests/execution/test_oms_exit_reserve.py`(기본 동작 고정, 옵트인, 브로커 보유 경로).
 
 ### L2 [Low] `count_trials` 가 JSON 이지만 dict 가 아닌 줄에서 `TypeError`
 
@@ -313,6 +375,8 @@
 ```
 
 - 회귀 테스트: `tests/backtest/test_crosssectional_adv_chunk.py`(조각 경계·덜 찬 마지막 조각·퇴화 입력에서 통째 구현과 `array_equal`).
+- 주의: swing-it `book/parity.py:10` 이 비공개 `_trailing_adv` 를 직접 import 한다 — 시그니처·출력은 그대로 두었다.
+  공개 API 로 올리거나 소비 레포가 공개 경로를 쓰게 하는 것은 후속.
 
 ### M6 [Medium] `risk_inputs._load` 가 범주형 `code` 를 문자열로 푼다
 
@@ -541,11 +605,39 @@
 
 | 순서 | 묶음 | 항목 | 조건 |
 |---|---|---|---|
-| 1 | **지금(PR `fix/audit-critical-high`)** | H1·H2·H3 + 회귀 테스트 | 기본 출력 불변. CI(numba/폴백) 통과 후 머지 |
+| 1 | **지금(PR `fix/audit-critical-high`)** | H1~H6 + 회귀 테스트 | 기본 출력 불변(H4·H6 은 틀린/실패하던 입력만). CI(numba/폴백) 통과 후 머지 |
 | 2 | 실매매 견고성 | M2, L3, L4, L5(결정), L15 | M2 는 소비 레포 킬 사유 필터 확인 |
 | 3 | `fills_verified=True` 켜기 전 필수 | M1(OMS 잠금), L3 | ka10076 실서버 검증과 같은 묶음 |
 | 4 | 실서버 조회 스모크 후 | M5(`normalize_code` 접미) | `stex_tp="0"` 응답 형식 확인 |
 | 5 | 연구 수치(옵트인) | M3, M4 | 기본값 그대로, swing-it 대조 |
 | 6 | 데이터 층 성능 | M6, M7, M9, M8, M10(옵트인 캐시), L10~L14 | 각 패치에 기존 경로 `array_equal` 테스트 |
 | 7 | CI·의존성 위생 | M11, M12, L16, L17, L22~L25 | 릴리스 전 |
-| 8 | 견고성·문서 | L1, L2, L6~L9, L18, L19, L21, M13, §5 | — |
+| 8 | 견고성·문서 | L2, L6~L9, L18, L19, L21, M13, §5 | — |
+| 9 | 심층 리뷰 추가분 | §7 D1~D17 — 실매매(D5·D6·D16) → 데이터(D9~D11) → 연구 수치(나머지, 옵트인) 순 | 각 문서 §7 의 패치 |
+
+---
+
+## 7. 파일별 심층 리뷰 추가 항목 (Medium)
+
+1차 감사 뒤 소스 파일마다 1:1 리뷰 문서를 썼다(`docs/code_reviews/src/krx_quant_core/<경로>.md`, PR `docs/deep-file-reviews`).
+거기서 나온 Medium 중 위 표에 없는 것만 모은다. 근거·재현 입력·패치는 각 문서 §7 에 있다(코드에는 반영 안 함).
+
+| ID | 위치 | 내용 |
+|---|---|---|
+| D1 | `backtest/lob/features_v2.py:614, 618` | `cross_section_ranks_v2` 가 안정 정렬이 아닌 `argsort` — 동점이 흔한 장 초반에 컴퓨터·numpy 버전마다 순위가 다를 수 있다 |
+| D2 | `backtest/lob/queue.py:158-167, 196-210` | 공격적 매수가 같은 매도 잔량을 두 초에 걸쳐 두 번 소비한다(테스트가 이 동작을 고정) |
+| D3 | `backtest/lob/features.py:280-291` | v1 `SecondFeatureStream.update_array` 가 입력 길이를 검사하지 않아 numba 경로에서 배열 밖을 읽는다 |
+| D4 | `backtest/lob/ceiling.py:194, 209-210` | `maker_pessimistic.fill_rate` 가 장 마감까지 H 초가 안 남은 체결을 미체결로 센다(H=7200 이면 ≈30%) |
+| D5 | `portfolio/optimize.py:368, 390-395` | 거래정지 종목 하나가 종목 상한을 넘겨 들고 있으면 전체 문제가 infeasible — 아무것도 리밸런스하지 않는다 |
+| D6 | `risk/disclosure.py:160-174, 341-348` | 부분문자열 매칭이 "…지정해제"를 HARD 로 분류해 보유 중 강제 청산 신호를 낼 수 있다(dart.db 제목 전수 대조 필요) |
+| D7 | `risk/factor_model.py:363-366, 687` | 쌍별 결측 공분산 F 가 반정부호를 보장하지 않는데 `optimize._factor_root` 는 1e-10 으로 거부한다 |
+| D8 | `backtest/drift.py:47-54` | `intraday_overnight` 가 종가 > 0·부호 붙은 키움 가격을 거르지 않는다 |
+| D9 | `data/daily.py:255-256`, `data/intraday.py:397-400`, `data/store.py:82-89` | `code_idx`·`codes` 를 두 번 따로 읽어 동시 캐시 교체 때 세대가 섞이면 종목 라벨이 틀린다 |
+| D10 | `data/daily.py:130-144` | 일봉 캐시 지문이 count·max(date)·close·volume 만 본다 — open/high/low/trade_value 정정은 영영 안 잡힌다 |
+| D11 | `data/intraday.py:123-125, 367-375` | 지난 날은 행이 하나라도 있으면 완결로 보고 캐시 — 부분 수집일이 굳는다 |
+| D12 | `stats/matched_null.py:103, 113, 148-160` | 값에 NaN 이 있으면 그 클러스터를 뽑은 부트스트랩 회차가 통째로 버려져 CI 표본이 조용히 바뀐다 |
+| D13 | `costs/model.py:156, 171` | `side` 를 검증하지 않아 `"SELL"` 이 아닌 값(`"S"`, `"SELL "`)이 전부 매수 — 세금 0 으로 낙관 |
+| D14 | `runtime/gitstate.py:80-83` | 상대경로 `trials_dir` 가 `KQC_RUNS_ROOT` 를 무시 — `kqc run` 일회용 worktree 에 원장이 쌓여 DSR 의 N 이 준다 |
+| D15 | `runtime/oos.py:106-108` | OOS 정의가 없는 label(오타)이면 `final=True` 가 사전등록 확인 없이 몇 번이든 통과한다 |
+| D16 | `risk/killswitch.py:103` | 과거 날짜 입력에도 일일 상태를 리셋해 같은 날의 킬이 풀릴 수 있다 |
+| D17 | `market/codes.py:57-68` | float 입력 `5930.0` → `"059300"`(M5 부수 항목과 같은 뿌리) — 보유종목 차단에서 원래 종목이 빠진다 |
