@@ -44,8 +44,8 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | M10 | Medium | `session="regular"` 가 거래일마다 캐시 없는 분봉 집계를 날린다 | `data/daily.py:563-564` | 옵트인 캐시 | 제안 |
 | M11 | Medium | optuna 경로가 CI 에서 한 번도 돌지 않는다 | `.github/workflows/ci.yml:44,55` | 없음 | 제안 |
 | M12 | Medium | kiwoom-client 비공개 속성을 읽는데 핀 상한이 없다 | `market/ticks.py:56-58`, `pyproject.toml` | 없음 | 제안 |
-| M13 | Medium | `stats.cv.fold_consistency` 가 `status`·`bent`(bool) 판정성 키를 돌려준다 | `stats/cv.py` | 계약 해석 | 결정 필요 |
-| L2~L25 | Low | 아래 §1~§4 (L1 은 H6 으로 올림) | | | 제안 |
+| M13 | Medium | `stats.cv.fold_consistency` 가 `status`·`bent`(bool) 판정성 키를 돌려준다 | `stats/cv.py` | 없음(새 함수) | **반영(b)** — #56 |
+| L2~L25 | Low | 아래 §1~§4 (L1 은 H6 으로 올림). L2·L6·L7·L9 는 #56 에서 반영 | | | 제안 |
 | D1~D17 | Medium | 파일별 심층 리뷰 추가 항목 | §7 | | 제안 |
 
 ---
@@ -346,6 +346,12 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 - 위치: `stats/cv.py`(`fold_consistency` 반환 dict 의 `"status": "ok"`, `"bent": bool`)
 - 문제: "통계 함수는 숫자만" 계약과 긴장한다. 가드 테스트(`tests/stats/test_stats_sharpe.py`)는 `deflated_sharpe_from_sample`·`stats.ic`
   만 본다. 키 제거는 소비 레포 출력이 바뀌므로, (a) 계약 예외로 문서화하거나 (b) 새 함수로 숫자만 내고 기존은 유지 — 메인테이너 결정.
+- **결정(#56): (b).** swing-it `research/experiments/contrarian_selective.py` 가 폴드 행의 `status`·`bent` 를 읽으므로 기존 출력은
+  바이트 그대로 두고 docstring 에 폐기 예정으로 적었다. 같은 계산을 숫자로만 내는 `stats.fold_selection_deltas` 를 추가했다
+  (폴드 행: `theta`·`n_base`·`n_sel`·`base`·`sel`·`delta_expR`, 상위 `valid`·`bent` 는 기존과 같은 정수). 가드는
+  `tests/stats/test_stats_numbers_only.py` 로 넓혀 `stats.__all__` 공개 함수 전부를 본다. 허용 목록: `fold_consistency`
+  (`status`·`bent`), `regime_buckets`(`positive` — 평균의 부호), `selection_bias_report`(`same_selection` — 동일성 사실),
+  `entry_mask`·`purge_embargo`(bool 마스크).
 
 ---
 
@@ -640,7 +646,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | D11 | `data/intraday.py:123-125, 367-375` | 지난 날은 행이 하나라도 있으면 완결로 보고 캐시 — 부분 수집일이 굳는다 |
 | D12 | `stats/matched_null.py:103, 113, 148-160` | 값에 NaN 이 있으면 그 클러스터를 뽑은 부트스트랩 회차가 통째로 버려져 CI 표본이 조용히 바뀐다 |
 | D13 | `costs/model.py:156, 171` | `side` 를 검증하지 않아 `"SELL"` 이 아닌 값(`"S"`, `"SELL "`)이 전부 매수 — 세금 0 으로 낙관 |
-| D14 | `runtime/gitstate.py:80-83` | 상대경로 `trials_dir` 가 `KQC_RUNS_ROOT` 를 무시 — `kqc run` 일회용 worktree 에 원장이 쌓여 DSR 의 N 이 준다 |
-| D15 | `runtime/oos.py:106-108` | OOS 정의가 없는 label(오타)이면 `final=True` 가 사전등록 확인 없이 몇 번이든 통과한다 |
+| D14 | `runtime/gitstate.py:80-83` | 상대경로 `trials_dir` 가 `KQC_RUNS_ROOT` 를 무시 — `kqc run` 일회용 worktree 에 원장이 쌓여 DSR 의 N 이 준다 — **반영(#56)** |
+| D15 | `runtime/oos.py:106-108` | OOS 정의가 없는 label(오타)이면 `final=True` 가 사전등록 확인 없이 몇 번이든 통과한다 — **#56 에서 경고(`OOSUndefinedWarning`), v0.11.0 에서 거부** |
 | D16 | `risk/killswitch.py:103` | 과거 날짜 입력에도 일일 상태를 리셋해 같은 날의 킬이 풀릴 수 있다 — **반영**(#50, 기본 동작으로 과거 날짜 무시) |
 | D17 | `market/codes.py:57-68` | float 입력 `5930.0` → `"059300"`(M5 부수 항목과 같은 뿌리) — 보유종목 차단에서 원래 종목이 빠진다 |

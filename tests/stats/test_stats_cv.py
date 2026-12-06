@@ -11,6 +11,8 @@ swing-it 의 ``_boot_lower``·``sensitivity_table`` 테스트는 그 함수들�
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -18,6 +20,7 @@ from krx_quant_core.stats.cv import (
     Fold,
     entry_mask,
     fold_consistency,
+    fold_selection_deltas,
     fold_slices,
     oos_fixed,
     purge_embargo,
@@ -276,3 +279,59 @@ def test_fold_consistency_marks_train_short_and_sparse():
     assert short["rows"][0]["status"] == "train_short" and short["valid"] == 0
     sparse = fold_consistency(entry, feature, value, [fold], 0.2, min_train=10, min_sel=999)
     assert sparse["rows"][0]["status"] == "sparse"
+
+
+# --- fold_selection_deltas: fold_consistency 의 숫자만 짝(AUDIT M13) ---------------------
+
+
+def _random_trades(seed: int, n: int = 3000):
+    rng = np.random.default_rng(seed)
+    days = rng.integers(0, 365 * 9, n)
+    entry = (np.datetime64("2017-01-01") + days.astype("timedelta64[D]")).astype(str).astype(object)
+    feature = rng.normal(size=n)
+    value = 0.2 * feature + rng.standard_t(3, size=n)
+    feature[rng.random(n) < 0.02] = np.nan
+    return entry, feature, value
+
+
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {},
+        {"min_sel": 60},
+        {"min_train": 400, "min_sel": 5},
+        {"max_hold": 30, "embargo_days": 5},
+        {"min_train": 10_000},
+    ],
+)
+def test_fold_selection_deltas_matches_fold_consistency(seed, kw):
+    entry, feature, value = _random_trades(seed)
+    old = fold_consistency(entry, feature, value, FOLDS, 0.3, **kw)
+    new = fold_selection_deltas(entry, feature, value, FOLDS, 0.3, **kw)
+    assert (new["valid"], new["bent"]) == (old["valid"], old["bent"])
+    assert new["n_folds"] == len(old["rows"]) == len(FOLDS)
+    for o, n in zip(old["rows"], new["rows"], strict=True):
+        assert n["fold"] == o["fold"]
+        if o["status"] == "train_short":
+            assert math.isnan(n["theta"]) and n["base"] is None and n["sel"] is None
+            assert n["n_base"] == n["n_sel"] == 0 and math.isnan(n["delta_expR"])
+            continue
+        assert n["theta"] == o["theta"]
+        assert n["base"] == o["base"] and n["n_base"] == o["base"]["n"]
+        if o["status"] == "sparse":
+            assert n["sel"] is None and math.isnan(n["delta_expR"])
+            assert n["n_sel"] < kw.get("min_sel", 15)
+            continue
+        assert n["sel"] == o["sel"] and n["n_sel"] == o["sel"]["n"]
+        assert (n["delta_expR"] > 0) == o["bent"]
+        assert n["delta_expR"] == o["sel"]["expR"] - o["base"]["expR"]
+
+
+def test_fold_consistency_output_unchanged_shape():
+    """기존 함수는 키를 하나도 바꾸지 않는다 — swing-it 연구 스크립트가 status·bent 를 읽는다."""
+    fold, entry, feature, value = _purge_fixture()
+    ok = fold_consistency(entry, feature, value, [fold], 0.2, min_train=10, min_sel=1, max_hold=30)
+    assert list(ok) == ["valid", "bent", "rows"]
+    assert list(ok["rows"][0]) == ["fold", "status", "theta", "base", "sel", "bent"]
+    assert ok["rows"][0]["status"] == "ok" and isinstance(ok["rows"][0]["bent"], bool)

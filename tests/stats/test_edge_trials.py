@@ -76,3 +76,21 @@ def test_line_without_fingerprint_is_read_but_not_counted(tmp_path):
 def test_ledger_path_accepts_str_and_names_file():
     assert ledger_path("lbl", logs_dir="/tmp/logs").as_posix() == f"/tmp/logs/lbl/{LEDGER_NAME}"
     assert LEDGER_NAME == "TRIALS.jsonl"
+
+
+def test_non_object_json_lines_are_skipped_not_fatal(tmp_path):
+    """JSON 이지만 dict 가 아닌 줄(AUDIT L2) — 예전엔 count_trials 가 TypeError 로 죽었다."""
+    p = ledger_path("x", logs_dir=tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_text(
+        "[1, 2]\n"
+        '"x"\n'
+        "3\n"
+        "null\n"
+        '{"fingerprint": ["not", "hashable"]}\n',
+        encoding="utf-8",
+    )
+    assert count_trials("x", logs_dir=tmp_path) == 0
+    record_trial("x", CFG_A, logs_dir=tmp_path)
+    record_trial("x", CFG_A, logs_dir=tmp_path)  # 중복 제거도 그대로
+    assert count_trials("x", logs_dir=tmp_path) == 1

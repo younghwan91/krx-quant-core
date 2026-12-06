@@ -130,6 +130,9 @@ def record_trials(
 def _fingerprints(path: Path) -> set[str]:
     """원장에 적힌 지문 집합. 손상된 줄은 건너뛴다.
 
+    JSON 이지만 객체(dict)가 아닌 줄(``[1, 2]``·``"x"``)도 손상된 줄로 본다 — 예전엔
+    ``row["fingerprint"]`` 가 ``TypeError`` 를 내 원장 전체를 못 읽었다(AUDIT L2).
+
     Args:
         path: 원장 파일 경로.
 
@@ -144,9 +147,15 @@ def _fingerprints(path: Path) -> set[str]:
         if not line:
             continue
         try:
-            out.add(json.loads(line)["fingerprint"])
-        except (json.JSONDecodeError, KeyError):
+            row = json.loads(line)
+        except json.JSONDecodeError:
             continue  # 손상된 줄은 세지 않는다(원장을 못 읽는 게 더 나쁘다)
+        if not isinstance(row, dict) or "fingerprint" not in row:
+            continue
+        try:
+            out.add(row["fingerprint"])
+        except TypeError:
+            continue  # 해시 못 하는 지문(list·dict)도 손상된 줄이다
     return out
 
 

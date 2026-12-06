@@ -15,6 +15,8 @@ from typing import Any, NotRequired, TypedDict
 __all__ = [
     "DeflatedSharpeReport",
     "FoldConsistency",
+    "FoldDeltaRow",
+    "FoldSelectionDeltas",
     "FragilityReport",
     "PairedBootstrapResult",
     "PairedDateBootstrapResult",
@@ -175,3 +177,29 @@ class FoldConsistency(TypedDict):
     valid: int
     bent: int
     rows: list[dict[str, Any]]
+
+
+class FoldDeltaRow(TypedDict):
+    """:func:`.cv.fold_selection_deltas` 의 폴드 한 줄 — 숫자만(판정 문자열·bool 없음).
+
+    TRAIN 부족이면 ``theta``·``delta_expR`` NaN, ``base``·``sel`` ``None``.
+    선별 희소면 ``sel`` ``None``.
+    ``fold`` 는 :class:`.cv.Fold` 다(순환 import 를 피해 ``Any`` 로 적는다).
+    """
+
+    fold: Any
+    theta: float
+    n_base: int
+    n_sel: int
+    base: RDist | None
+    sel: RDist | None
+    delta_expR: float
+
+
+class FoldSelectionDeltas(TypedDict):
+    """:func:`.cv.fold_selection_deltas` — 폴드 수·유효 폴드 수·선별 우위 폴드 수·폴드별 숫자."""
+
+    n_folds: int
+    valid: int
+    bent: int
+    rows: list[FoldDeltaRow]

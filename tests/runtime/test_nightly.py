@@ -96,6 +96,70 @@ def test_run_nightly_only_filters_to_single_job(tmp_path, monkeypatch):
     assert results[0].rc == 0
 
 
+def test_run_nightly_only_keeps_other_jobs_summary_rows(tmp_path, monkeypatch):
+    """``--only`` 재실행은 그 job 행만 바꾸고 그날 다른 job 행은 남긴다(AUDIT L7)."""
+    _sim(monkeypatch)
+    repo = _repo(tmp_path)
+    out = tmp_path / "out"
+    ni.run_nightly(repo, out_root=out, today=MONDAY)
+    summary = out / "2026-09-14" / "repo.json"
+    before = json.loads(summary.read_text(encoding="utf-8"))
+    assert [r["name"] for r in before] == ["ok-job", "fail-job", "slow-job"]
+
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="fail-job", dry_run=True)
+    after = json.loads(summary.read_text(encoding="utf-8"))
+    assert [r["name"] for r in after] == ["ok-job", "fail-job", "slow-job"]  # 순서 그대로
+    assert after[0] == before[0] and after[2] == before[2]
+    assert after[1]["skipped"] == "dry-run" and after[1]["rc"] is None
+    # 상태표도 그날 세 job 을 다 본다
+    names = {s.name for s in ni.read_status(out, today=MONDAY)}
+    assert names == {"ok-job", "fail-job", "slow-job"}
+    assert not list(summary.parent.glob("*.tmp")), "임시 파일이 남으면 안 된다"
+
+
+def test_run_nightly_only_appends_job_missing_from_summary(tmp_path, monkeypatch):
+    _sim(monkeypatch)
+    repo = _repo(tmp_path)
+    out = tmp_path / "out"
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="ok-job", dry_run=True)
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="fail-job", dry_run=True)
+    rows = json.loads((out / "2026-09-14" / "repo.json").read_text(encoding="utf-8"))
+    assert [r["name"] for r in rows] == ["ok-job", "fail-job"]
+
+
+def test_run_nightly_only_overwrites_unreadable_summary(tmp_path, monkeypatch):
+    _sim(monkeypatch)
+    repo = _repo(tmp_path)
+    out = tmp_path / "out"
+    (out / "2026-09-14").mkdir(parents=True)
+    (out / "2026-09-14" / "repo.json").write_text("{broken", encoding="utf-8")
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="ok-job", dry_run=True)
+    rows = json.loads((out / "2026-09-14" / "repo.json").read_text(encoding="utf-8"))
+    assert [r["name"] for r in rows] == ["ok-job"]
+
+
+def test_run_nightly_full_run_summary_bytes_unchanged(tmp_path, monkeypatch):
+    """``--only`` 없는 실행의 요약 바이트는 예전 그대로(병합 없이 전체를 쓴다)."""
+    _sim(monkeypatch)
+    repo = _repo(tmp_path)
+    out = tmp_path / "out"
+    (out / "2026-09-14").mkdir(parents=True)
+    (out / "2026-09-14" / "repo.json").write_text('[{"name": "stale"}]\n', encoding="utf-8")
+    ni.run_nightly(repo, out_root=out, today=MONDAY, dry_run=True)
+    expected = (
+        "[\n"
+        + ",\n".join(
+            "  {\n"
+            f'    "name": "{n}",\n'
+            '    "rc": null,\n    "secs": 0.0,\n    "timed_out": false,\n'
+            '    "skipped": "dry-run"\n  }'
+            for n in ("ok-job", "fail-job", "slow-job")
+        )
+        + "\n]\n"
+    )
+    assert (out / "2026-09-14" / "repo.json").read_text(encoding="utf-8") == expected
+
+
 def test_run_nightly_dry_run_does_not_execute(tmp_path, monkeypatch):
     _sim(monkeypatch)
     repo = _repo(tmp_path)
@@ -225,13 +289,15 @@ def test_run_nightly_summary_is_utf8(tmp_path, monkeypatch):
     (repo / "research").mkdir(parents=True)
     (repo / "research" / "nightly.toml").write_text('[[job]]\nname = "잡"\ncmd = ["true"]\n')
     seen: list[object] = []
-    real = Path.write_text
+    real = Path.open
 
-    def spy(self, data, encoding=None, errors=None, newline=None):
-        seen.append(encoding)
-        return real(self, data, encoding=encoding, errors=errors, newline=newline)
+    def spy(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        if "x" in mode or "w" in mode:
+            seen.append(encoding)
+        return real(self, mode, buffering, encoding, errors, newline)
 
-    monkeypatch.setattr(Path, "write_text", spy)
+    # 요약은 임시 파일(open "x") → os.replace 로 쓴다(L7). 그 쓰기의 인코딩을 본다.
+    monkeypatch.setattr(Path, "open", spy)
     ni.run_nightly(repo, out_root=tmp_path / "out", today=MONDAY, dry_run=True)
     assert seen == ["utf-8"]  # 로케일이 UTF-8 이 아닌 cron 환경에서도 한글 job 이름이 안 깨진다
     summary = tmp_path / "out" / MONDAY.isoformat() / "레포.json"
