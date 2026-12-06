@@ -30,6 +30,8 @@ def intraday_overnight(
     prev_close_col: str = "prev_close",
     code_col: str = "code",
     date_col: str = "date",
+    abs_prices: bool = False,
+    mask_close: bool = False,
 ) -> pd.DataFrame:
     """일봉 → ``intraday_bp``(시가→종가)·``overnight_bp``(전일 종가→시가)·``close_to_close_bp``.
 
@@ -43,6 +45,13 @@ def intraday_overnight(
         prev_close_col: 전일 종가 열 이름. 없으면 만든다.
         code_col: 종목 코드 열 이름.
         date_col: 날짜 열 이름.
+        abs_prices: 참이면 시가·종가·전일 종가의 절댓값으로 계산한다(옵트인). 키움 원천 가격은
+            하락일에 음수 부호가 붙는다 — 그대로 넣으면 기본 경로는 하락일 행을 시가·전일 종가
+            ``> 0`` 마스크로 빼 **하락일이 체계적으로 빠진 평균**을 낸다(AUDIT D8). 반환 프레임의
+            가격 열은 바꾸지 않는다.
+        mask_close: 참이면 종가가 0 이하이거나 NaN 인 행의 ``intraday_bp``·``close_to_close_bp``
+            도 NaN 으로 둔다(옵트인). 기본은 시가·전일 종가만 걸러, 종가만 음수·0 인 행이
+            −10,000bp 근처 값으로 섞인다.
 
     Returns:
         ``frame`` 사본에 세 bp 열을 붙인 프레임.
@@ -54,6 +63,8 @@ def intraday_overnight(
     o = out[open_col].astype(float).to_numpy()
     c = out[close_col].astype(float).to_numpy()
     pc = out[prev_close_col].astype(float).to_numpy()
+    if abs_prices:
+        o, c, pc = np.abs(o), np.abs(c), np.abs(pc)
     with np.errstate(invalid="ignore", divide="ignore"):
         intra = (c / o - 1.0) * 1e4
         over = (o / pc - 1.0) * 1e4
@@ -63,6 +74,10 @@ def intraday_overnight(
     intra[bad_o] = np.nan
     over[bad_o | bad_pc] = np.nan
     cc[bad_pc] = np.nan
+    if mask_close:
+        bad_c = ~(c > 0)
+        intra[bad_c] = np.nan
+        cc[bad_c] = np.nan
     out["intraday_bp"] = intra
     out["overnight_bp"] = over
     out["close_to_close_bp"] = cc
