@@ -15,7 +15,7 @@ from __future__ import annotations
 import io
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -195,26 +195,100 @@ def code_list(codes: Sequence[str]) -> str:
 
 
 def _copy_bytes(conn: Any, sql: str) -> io.BytesIO:
-    """``COPY (sql) TO STDOUT`` CSV 결과를 메모리 버퍼로 받는다.
+    """``COPY (sql) TO STDOUT`` CSV 결과를 메모리 버퍼로 받는다(psycopg2 경로).
+
+    psycopg2 ``copy_expert`` 는 파일에 밀어 넣는 방식이라 스트림으로 넘길 수 없다. psycopg(3) 는
+    :func:`_read_copy_csv` 가 버퍼 없이 파서에 바로 흘린다.
 
     Args:
-        conn: psycopg(3) 또는 psycopg2 연결.
+        conn: psycopg2 연결.
         sql: 감쌀 ``SELECT`` 문.
 
     Returns:
         처음으로 되감은 CSV 바이트 버퍼.
     """
     buf = io.BytesIO()
-    copy_sql = f"COPY ({sql}) TO STDOUT WITH (FORMAT csv)"
-    if type(conn).__module__.startswith("psycopg2"):
-        with conn.cursor() as cur:
-            cur.copy_expert(copy_sql, buf)
-    else:
-        with conn.cursor() as cur, cur.copy(copy_sql) as cp:
-            for chunk in cp:
-                buf.write(chunk)
+    with conn.cursor() as cur:
+        cur.copy_expert(f"COPY ({sql}) TO STDOUT WITH (FORMAT csv)", buf)
     buf.seek(0)
     return buf
+
+
+class _ChunkReader(io.RawIOBase):
+    """COPY 청크 반복자를 읽기 전용 바이트 파일로 — 파서가 당기는 만큼만 받는다.
+
+    psycopg(3) 의 COPY 반복은 행마다 작은 청크를 준다. 청크마다 파이썬 일을 적게 하려고 요청 크기를
+    채울 때까지 모아 한 번에 잇는다(``memoryview`` 라 남은 꼬리는 복사하지 않는다).
+
+    Args:
+        chunks: 남은 청크 반복자(bytes·memoryview).
+        first: 이미 꺼낸 첫 청크.
+    """
+
+    def __init__(self, chunks: Iterator[Any], first: Any) -> None:
+        """반복자와 첫 청크를 쥔다(인자는 클래스 독스트링)."""
+        self._it = chunks
+        self._left = memoryview(bytes(first))
+
+    def readable(self) -> bool:
+        """읽기 전용이다.
+
+        Returns:
+            늘 ``True``.
+        """
+        return True
+
+    def readinto(self, b: Any) -> int:
+        """``b`` 를 채울 만큼 청크를 당겨 복사한다.
+
+        Args:
+            b: 채울 쓰기 가능한 버퍼.
+
+        Returns:
+            복사한 바이트 수(0 이면 끝).
+        """
+        want = len(b)
+        parts: list[Any] = [self._left]
+        size = len(self._left)
+        while size < want:
+            c = next(self._it, None)
+            if c is None:
+                break
+            parts.append(bytes(c))  # 드라이버가 버퍼를 다시 써도 안전하게(bytes 면 복사 없음)
+            size += len(parts[-1])
+        # 남은 조각은 memoryview 로 — 큰 청크를 여러 번 나눠 읽어도 꼬리를 복사하지 않는다.
+        data = memoryview(b"".join(parts)) if len(parts) > 1 else parts[0]
+        n = min(want, len(data))
+        b[:n] = data[:n]
+        self._left = data[n:]
+        return n
+
+
+def _read_copy_csv(conn: Any, sql: str, read: Callable[[Any], pd.DataFrame]) -> pd.DataFrame | None:
+    """``COPY (sql) TO STDOUT`` CSV 를 버퍼에 다 담지 않고 ``read(파일)`` 에 흘린다.
+
+    예전에는 스트림 전체를 ``BytesIO`` 에 담은 뒤 파싱해 CSV 바이트와 프레임이 함께 메모리에 있었다
+    (감사 L10, 최대 2배). 파서가 보는 바이트는 같으므로 결과 프레임도 같다
+    (tests/data/test_db_copy_stream.py).
+
+    Args:
+        conn: psycopg(3) 또는 psycopg2 연결.
+        sql: 감쌀 ``SELECT`` 문.
+        read: 바이너리 파일을 받아 프레임을 만드는 함수.
+
+    Returns:
+        ``read`` 의 결과. 결과 바이트가 없으면 ``None``.
+    """
+    if type(conn).__module__.startswith("psycopg2"):
+        buf = _copy_bytes(conn, sql)
+        return None if buf.getbuffer().nbytes == 0 else read(buf)
+    copy_sql = f"COPY ({sql}) TO STDOUT WITH (FORMAT csv)"
+    with conn.cursor() as cur, cur.copy(copy_sql) as cp:
+        it = iter(cp)
+        first = next((c for c in it if len(c)), None)
+        if first is None:
+            return None
+        return read(io.BufferedReader(_ChunkReader(it, first), buffer_size=1 << 20))
 
 
 def fetch_frame(
@@ -240,14 +314,17 @@ def fetch_frame(
     cols = list(columns)
     dt = dict(dtypes or {})
     if is_postgres(conn):
-        buf = _copy_bytes(conn, sql)
-        if buf.getbuffer().nbytes == 0:
+        got = _read_copy_csv(
+            conn, sql,
+            lambda fh: pd.read_csv(
+                fh, header=None, names=cols, dtype={c: dt[c] for c in cols if c in dt},
+                engine="c", keep_default_na=False, na_values=[""],
+            ),
+        )  # fmt: skip
+        if got is None:
             df = pd.DataFrame({c: pd.Series(dtype=dt.get(c, object)) for c in cols})
         else:
-            df = pd.read_csv(
-                buf, header=None, names=cols, dtype={c: dt[c] for c in cols if c in dt},
-                engine="c", keep_default_na=False, na_values=[""],
-            )  # fmt: skip
+            df = got
     else:
         cur = conn.cursor()
         try:

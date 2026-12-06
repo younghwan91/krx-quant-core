@@ -40,7 +40,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | M6 | Medium | `risk_inputs._load` 가 범주형 code 를 버려 문자열 수백만 개를 정렬한다 | `data/risk_inputs.py:360-362` | 없음(비트 동일) | **반영** |
 | M7 | Medium | `_asof_shares`·`_ttm_panel` 이 행마다 남은 꼬리 전체를 다시 쓴다 | `data/risk_inputs.py:153-168, 286-299` | 없음(비트 동일) | **반영** |
 | M8 | Medium | `matched_control` 이 거래마다 층 후보 배열 전체를 복사한다 | `stats/matched_null.py:56-64` | 없음(같은 시드 같은 표본) | **반영** |
-| M9 | Medium | `_snap_retro` 가 이벤트 없는 행까지 파이썬으로 돈다 | `data/daily.py:397-398` | 없음 | 제안 |
+| M9 | Medium | `_snap_retro` 가 이벤트 없는 행까지 파이썬으로 돈다 | `data/daily.py:397-398` | 없음(비트 동일) | **반영** |
 | M10 | Medium | `session="regular"` 가 거래일마다 캐시 없는 분봉 집계를 날린다 | `data/daily.py:563-564` | 옵트인 캐시 | 제안 |
 | M11 | Medium | optuna 경로가 CI 에서 한 번도 돌지 않는다 | `.github/workflows/ci.yml:44,55` | 없음 | 제안 |
 | M12 | Medium | kiwoom-client 비공개 속성을 읽는데 핀 상한이 없다 | `market/ticks.py:56-58`, `pyproject.toml` | 없음 | 제안 |
@@ -443,7 +443,7 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
   대조: `tests/stats/test_matched_null_perf.py`(중복 라벨·NaN·NaT·빈 입력·섞인 색인). M6·M7 대조:
   `tests/data/test_risk_inputs_perf.py`.
 
-### M9 [Medium] `_snap_retro` 전 행 파이썬 루프
+### M9 [Medium] `_snap_retro` 전 행 파이썬 루프 — 반영
 
 - 위치: `data/daily.py:397-398` — 이벤트 있는 수십 종목만 일하는데 정규장 이후 전 행(지금 15만, 연 60만씩 증가)을 돈다. 형제 루프(698·781)는 이미 `np.isin` 으로 거른다.
 
@@ -464,11 +464,11 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 - 패치(설계, 옵트인): 닫힌 날을 `ColumnStore("regular_session", version=_VERSION)` 에 `day.isoformat()` 키로 캐시, 날짜별 지문
   (`count(*)`, `sum(volume)`)으로 무효화(재수집이 있으므로 지문 없는 캐시는 낡은 값을 굳힌다). 소비 레포 재대조 전까지 기본 끔.
 
-### L10 [Low] `fetch_frame` 이 COPY 스트림 전체를 `BytesIO` 에 담은 뒤 파싱(최대 2배 메모리) — `data/db.py:129-140, 159-166`
-### L11 [Low] `intraday._from_db` 가 행마다 `<U6` 코드 배열을 만든다(190만 틱 → 45MB) — `data/intraday.py:278-292`, `cat.codes` 정수로 비교
+### L10 [Low] `fetch_frame` 이 COPY 스트림 전체를 `BytesIO` 에 담은 뒤 파싱(최대 2배 메모리) — `data/db.py:129-140, 159-166` — 반영(psycopg3 는 COPY 청크를 파서에 바로 흘린다. psycopg2 는 `copy_expert` 가 밀어 넣는 방식이라 그대로)
+### L11 [Low] `intraday._from_db` 가 행마다 `<U6` 코드 배열을 만든다(190만 틱 → 45MB) — `data/intraday.py:278-292`, `cat.codes` 정수로 비교 — 반영(`<U6` 로 자른 범주의 정렬 순위)
 ### L12 [Low] `load_daily_bars` 가 캐시 적중에도 연도마다 지문 집계 쿼리 — `data/daily.py:130-143, 240`(의도, 옵트인 `fingerprint_closed_years`)
 ### L13 [Low] `runindex._write` 가 행마다 왕복하고 upsert 마다 DDL — `runtime/runindex.py:72-91`, `executemany` + 프로세스당 DDL 한 번
-### L14 [Low] 거래일 달력 메모·디스크 캐시가 하루 한 항목씩 무한히 는다 — `data/daily.py:938`(`_CAL_MEMO`), `972`
+### L14 [Low] 거래일 달력 메모·디스크 캐시가 하루 한 항목씩 무한히 는다 — `data/daily.py:938`(`_CAL_MEMO`), `972` — 반영(같은 start 의 "오늘"이 7일 넘게 지난 메모·디스크 키를 지운다)
 
 확인했고 문제없음: OMS `foreign_fills`/`unmatched_fills`(일일 재시작으로 유한), `_fast_stats` 메모(4096 상한), `paired_bootstrap`(32MB 조각),
 `bias_statistic` 벡터화(std 축소 순서가 바뀌어 비트 동일 깨짐 — 두지 않는다), `Space.decode` 의 파이썬 `round`(`np.round` 와 비트 다름 — 그대로).
