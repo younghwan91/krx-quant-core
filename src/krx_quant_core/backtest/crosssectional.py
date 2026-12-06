@@ -82,6 +82,26 @@ def _trailing_adv(V: np.ndarray, nD: int, adv_window: int, like: np.ndarray) -> 
     return adv
 
 
+def _delisting_fill(
+    ret: np.ndarray, C: np.ndarray, C_ff: np.ndarray, t0: int, t1: int
+) -> np.ndarray:
+    """보유 중 폐지 종목(진입 ``t0`` 가격 있음·청산 ``t1`` 없음) 수익을 마지막 관측 종가로 채운다.
+
+    Args:
+        ret: ``C[:, t1] / C[:, t0] - 1`` 수익률 배열(제자리에서 고친다).
+        C: ``code × date`` 가격 패널.
+        C_ff: ``C`` 를 행 방향 forward-fill 한 패널.
+        t0: 진입 열 인덱스.
+        t1: 청산 열 인덱스.
+
+    Returns:
+        고친 ``ret``.
+    """
+    gone = np.isfinite(C[:, t0]) & ~np.isfinite(C[:, t1])
+    ret[gone] = C_ff[gone, t1] / C[gone, t0] - 1.0
+    return ret
+
+
 def rank_tilt_backtest(
     close: np.ndarray,
     trade_value: np.ndarray,
@@ -99,6 +119,7 @@ def rank_tilt_backtest(
     borrow_cost_annual: float = 0.0,
     top_n: int = 0,
     age: np.ndarray | None = None,
+    delisting_exit: bool = False,
 ) -> tuple[pd.DataFrame, PeriodSummary]:
     """순위 가중 달러중립(또는 롱온리 초과수익) 북, 측정 비용 차감.
 
@@ -124,6 +145,13 @@ def rank_tilt_backtest(
         top_n: ``long_only`` 일 때 0 보다 크면 상위 N 동일가중.
         age: ``code × date`` 공시 경과일 패널; ``fresh_days>0`` 일 때만 본다.
             ``None`` → 전부 NaN(신선도 게이트 없음).
+        delisting_exit: 보유 중 상장폐지된 종목을 어떻게 셀지.
+
+            기본 ``False`` 는 기존 동작이다: 적격 집합이 ``isfinite(t+1 → t+1+horizon 수익)`` 이라
+            보유 기간 안에 폐지(청산일 종가 NaN)된 종목을 **리밸런스일 뒤 정보로** 북·벤치에서 뺀다
+            — 생존 편향(AUDIT M3). ``True`` 면 진입가는 있는데 청산가가 없는 종목을 마지막 관측
+            종가(정리매매 종료가)로 청산한 것으로 보고 북·벤치에 남긴다
+            (:func:`staggered_tranche_backtest` 의 같은 이름 옵션과 같은 규칙).
 
     Returns:
         ``(periods, summary)`` — periods 열은 ``date, gross, turnover, net``,
@@ -137,6 +165,8 @@ def rank_tilt_backtest(
     nD = len(dates)
 
     adv = _trailing_adv(V, nD, adv_window, C)
+    # 폐지 청산가: 각 시점까지의 마지막 관측 종가. 꺼져 있으면 안 만든다(기본 경로 그대로).
+    C_ff = _ffill_axis1_nb(np.asarray(C, dtype=np.float64)) if delisting_exit else None
 
     def fwd(t: int, h: int) -> np.ndarray:
         """``t`` 종가 → ``t+h`` 종가 수익률. 범위를 넘으면 NaN.
@@ -146,9 +176,14 @@ def rank_tilt_backtest(
             h: 보유 거래일 수.
 
         Returns:
-            종목별 수익률 배열.
+            종목별 수익률 배열. ``delisting_exit`` 면 보유 중 폐지 종목은 마지막 관측 종가로 청산.
         """
-        return C[:, t + h] / C[:, t] - 1.0 if t + h < nD else np.full(C.shape[0], np.nan)
+        if t + h >= nD:
+            return np.full(C.shape[0], np.nan)
+        r = C[:, t + h] / C[:, t] - 1.0
+        if C_ff is not None:
+            r = _delisting_fill(r, C, C_ff, t, t + h)
+        return r
 
     rows: list[dict] = []
     prev_w = np.zeros(C.shape[0])
@@ -210,6 +245,7 @@ def staggered_tranche_backtest(
     cap_array: np.ndarray | None = None,
     cap_rank: tuple[int, int] | None = None,
     delisting_exit: bool = False,
+    entry_lag: int = 0,
 ) -> tuple[pd.DataFrame, PeriodSummary]:
     """분할 진입 롱온리 초과수익 — ``horizon // step`` 개 트랜치를 겹쳐 보유.
 
@@ -238,12 +274,21 @@ def staggered_tranche_backtest(
             ``True`` 면 마지막 관측 종가(정리매매 종료가)로 청산한 것으로 본다. 한국 시장은
             폐지 전 정리매매(보통 7거래일)가 있어 임의 상수(-30% 등)보다 데이터에 충실하다.
             다만 정리매매 자체를 못 판 경우는 반영되지 않으므로 이 역시 낙관 쪽 하한이다.
+        entry_lag: 신호일 ``t`` 뒤 몇 거래일 종가에 진입할지.
+
+            기본 ``0`` 은 기존 동작이다: 구간 수익이 ``C[t+step] / C[t]`` 라 신호 ``t`` 열이
+            ``t`` 종가를 쓰면 같은 종가 look-ahead 다(AUDIT M4). ``1`` 이면
+            :func:`rank_tilt_backtest` 처럼 ``t+1`` 종가 진입·``t+1+step`` 종가 청산이다.
+            적격 집합·북은 그대로 ``t`` 정보로 짜고, 루프는 ``nD - step - 1 - entry_lag``
+            앞에서 멈춘다. 음수면 ``ValueError``.
 
     Returns:
         ``(periods, summary)`` — periods 열은 ``date, gross, turnover, net, book, bench,
         n_universe``. book/bench 를 함께 남기는 건 초과수익이 전략 개선인지 벤치 악화인지
         가르기 위해서다(생존편향 같은 유니버스 변경에서 결론을 뒤집는다).
     """
+    if entry_lag < 0:
+        raise ValueError(f"entry_lag must be >= 0, got {entry_lag}")
     C = close
     V = trade_value
     sig_m = signal
@@ -308,15 +353,15 @@ def staggered_tranche_backtest(
         return out
 
     rows: list[dict] = []
-    for t in range(start_index, nD - step - 1, step):
+    for t in range(start_index, nD - step - 1 - entry_lag, step):
         uni = np.where(eligible(t))[0]
         if uni.size < min_names:
             continue
-        ret = C[:, t + step] / C[:, t] - 1.0
+        e0 = t + entry_lag  # 진입 열 — 기본 0 이면 신호일 종가(기존 수치)
+        ret = C[:, e0 + step] / C[:, e0] - 1.0
         if C_ff is not None:
             # 진입 시점엔 가격이 있었는데 청산 시점에 없는 종목 = 보유 중 상장폐지.
-            gone = np.isfinite(C[:, t]) & ~np.isfinite(C[:, t + step])
-            ret[gone] = C_ff[gone, t + step] / C[gone, t] - 1.0
+            ret = _delisting_fill(ret, C, C_ff, e0, e0 + step)
         bench = float(np.nanmean(ret[uni]))
         tranche_excess, tranche_book = [], []
         for k in range(n_tranches):
@@ -348,6 +393,7 @@ def rank_ic(
     n_regimes: int = 4,
     age: np.ndarray | None = None,
     return_series: bool = False,
+    delisting_exit: bool = False,
 ) -> RankICResult:
     """신호 vs 선행수익의 일별 횡단면 순위 IC + Newey-West t + 국면별 분해.
 
@@ -370,6 +416,9 @@ def rank_ic(
         n_regimes: 국면 분할 수.
         age: ``code × date`` 공시 경과일 패널. None 이면 전부 NaN.
         return_series: 참이면 일별 IC 열과 날짜를 덧붙인다.
+        delisting_exit: :func:`rank_tilt_backtest` 의 같은 이름 옵션과 같다. 기본 ``False`` 는
+            선행수익이 NaN 인(기간 안에 폐지된) 종목을 그날 IC 에서 뺀다(생존 편향, AUDIT M3).
+            ``True`` 면 마지막 관측 종가로 청산한 수익으로 남긴다.
 
     Returns:
         ``{"ic_mean", "ic_nw_t", "n_days", "frac_positive", "regimes"}``
@@ -382,6 +431,7 @@ def rank_ic(
         age = np.full_like(yoy, np.nan)
     nD = len(dates)
     adv = _trailing_adv(V, nD, adv_window, C)
+    C_ff = _ffill_axis1_nb(np.asarray(C, dtype=np.float64)) if delisting_exit else None
 
     ics: list[float] = []
     ic_dates: list[str] = []
@@ -393,6 +443,8 @@ def rank_ic(
         if adv_floor > 0:
             ok &= adv[:, t] >= adv_floor
         ret = C[:, t + 1 + horizon] / C[:, t + 1] - 1.0
+        if C_ff is not None:
+            ret = _delisting_fill(ret, C, C_ff, t + 1, t + 1 + horizon)
         ok &= np.isfinite(ret)
         if ok.sum() < _MIN_IC_NAMES:
             continue

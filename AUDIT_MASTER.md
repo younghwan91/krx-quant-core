@@ -34,8 +34,8 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 | H6 | High | numpy 정수·날짜 config 가 시행 원장 쓰기에서 죽어 `final=True` 의 OOS 가 기록 없이 소진된다 | `stats/trials.py:81`, `runtime/runs.py:128-131` | 지금 실패하는 입력만 | **반영** |
 | M1 | Medium | `OrderManager` 에 잠금이 없다 — 타이머 `sync()` 배선에서 내 체결이 foreign 으로 새거나 두 번 반영된다 | `execution/oms.py:263-271, 380-385` | 없음 | `fills_verified=True` 전 필수 |
 | M2 | Medium | 손익 NaN 하나가 그날 손실한도·이익반납 킬을 끈다 | `risk/killswitch.py:115-141` | NaN 입력만 | **반영** |
-| M3 | Medium | `rank_tilt_backtest` 가 미래 수익 존재 여부로 유니버스를 고른다(생존 편향) | `backtest/crosssectional.py:107-108` | 옵트인 | 제안 |
-| M4 | Medium | `staggered_tranche_backtest` 가 신호와 같은 종가에 진입할 수 있다 | `backtest/crosssectional.py:226-238` | 옵트인 | 제안 |
+| M3 | Medium | `rank_tilt_backtest` 가 미래 수익 존재 여부로 유니버스를 고른다(생존 편향) | `backtest/crosssectional.py:107-108` | 옵트인 | **반영(옵트인 `delisting_exit`, #58)** |
+| M4 | Medium | `staggered_tranche_backtest` 가 신호와 같은 종가에 진입할 수 있다 | `backtest/crosssectional.py:226-238` | 옵트인 | **반영(옵트인 `entry_lag`, #58)** |
 | M5 | Medium | `normalize_code("005930_NX")` → `"5930NX"` | `market/codes.py:214-225` | `_` 포함 입력만 | 실서버 확인 후 |
 | M6 | Medium | `risk_inputs._load` 가 범주형 code 를 버려 문자열 수백만 개를 정렬한다 | `data/risk_inputs.py:360-362` | 없음 | 제안 |
 | M7 | Medium | `_asof_shares`·`_ttm_panel` 이 행마다 남은 꼬리 전체를 다시 쓴다 | `data/risk_inputs.py:153-168, 286-299` | 없음 | 제안 |
