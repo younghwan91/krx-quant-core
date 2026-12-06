@@ -13,6 +13,8 @@ from typing import Any
 __all__ = ["Market", "is_valid_code", "normalize_code"]
 
 _CODE_RE = re.compile(r"^[0-9A-Z]{6}$")
+#: 숫자 뒤의 ".0"·".00" 같은 소수부 0(float 를 문자열로 바꾼 흔적).
+_TRAILING_ZERO_DECIMAL = re.compile(r"(?<=\d)\.0+$")
 
 
 class Market(StrEnum):
@@ -75,13 +77,22 @@ def normalize_code(code: Any) -> str:
     접미 여부를 보지 못했다 — 장중 스모크로 접미가 실재하는지 확인한 뒤에 바꾼다(이슈 #54).
     지금은 ``"005930_NX"`` → ``"5930NX"`` 처럼 어떤 종목과도 맞지 않는 값이 나온다.
 
+    정수값 float(``5930.0``·``np.float64(5930.0)``)와 ``"5930.0"`` 같은 문자열은 소수부를
+    떼고 정규화한다 — 결측이 섞인 pandas 열에서 코드가 float 로 오는 경우다.
+
     Args:
         code: 원본 종목코드(문자열·숫자·None).
 
     Returns:
         6자리 코드. 남는 글자가 없으면 빈 문자열.
     """
+    if isinstance(code, float) and code.is_integer():
+        # 결측이 섞인 pandas 열은 코드가 float 로 온다. str(5930.0) 의 "." 만 지우면
+        # "59300" → "059300" 처럼 **다른 종목**이 된다(D17). 정수로 먼저 되돌린다.
+        code = int(code)
     text = str(code if code is not None else "").strip().upper()
+    # 같은 이유로 문자열 "5930.0"(CSV 등)도 소수부 0 을 먼저 뗀다.
+    text = _TRAILING_ZERO_DECIMAL.sub("", text)
     text = "".join(ch for ch in text if ch.isalnum())
     if not text:
         return ""
