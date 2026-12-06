@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
+from typing import Literal
 
 from ..market.session import now_kst
 from ..risk.killswitch import KillSwitch
@@ -49,6 +50,7 @@ from .broker import Broker
 from .events import Fill, OrderStatus, normalize_ord_no
 from .guards import OrderGuard
 from .orders import OrderIntent, OrderResult
+from .schemas import FillLogRow, OrderLogLine, OrderLogRow
 
 __all__ = [
     "AlreadyRunning",
@@ -475,7 +477,7 @@ class OrderManager:
             self._log_failure("open_orders_failed", code, e)
             return 0
 
-    def _fill_row(self, fill: Fill) -> dict[str, object]:
+    def _fill_row(self, fill: Fill) -> FillLogRow:
         return {
             "ts": self._clock().isoformat(sep=" ", timespec="seconds"),
             "ord_no": fill.ord_no,
@@ -486,7 +488,9 @@ class OrderManager:
             "fill_ts": fill.ts.isoformat(),
         }
 
-    def _log_failure(self, event: str, code: str, exc: Exception) -> None:
+    def _log_failure(
+        self, event: Literal["holdings_failed", "open_orders_failed"], code: str, exc: Exception
+    ) -> None:
         self._log_row(
             {
                 "ts": self._clock().isoformat(sep=" ", timespec="seconds"),
@@ -528,13 +532,14 @@ class OrderManager:
             and result.ord_no
         ):
             self.own_orders.add(normalize_ord_no(result.ord_no))
-        row = {**result.to_record(ts=self._clock()), "status": str(managed.status)}
+        row: OrderLogRow = {**result.to_record(ts=self._clock()), "status": str(managed.status)}
         if result.return_msg:
             row["return_msg"] = result.return_msg
         self._log_row(row)
         return managed
 
-    def _log_row(self, row: dict[str, object]) -> None:
+    def _log_row(self, row: OrderLogLine) -> None:
+        """order_log 에 한 줄 append. 줄 모양은 :data:`~.schemas.OrderLogLine`."""
         # 주문 로그는 broker.submit **뒤에** 쓴다 — 여기서 예외가 나가면 이미 나간 주문이
         # 호출부에 "실패"로 보이고, 예외를 재시도로 다루는 데몬이 같은 주문을 두 번 낸다.
         # sync 안에서는 커서가 이미 넘어간 남은 fill 을 잃는다. 그래서 어떤 실패도 삼키고

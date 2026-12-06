@@ -4,6 +4,8 @@
 실계좌 HTTP 호출은 :mod:`.kiwoom_broker` 하나에만 있다. 전략 코드는 :class:`Broker`
 프로토콜(:class:`PaperBroker`·:class:`KiwoomBroker`)과 :class:`EngineCore` 위에서
 실매매·리플레이 어느 쪽이든 같은 모양으로 돈다(``backtest.replay.run_replay`` 참고).
+
+주문 바디·주문 로그·장부 journal 한 줄의 모양은 :mod:`.schemas` 의 ``TypedDict`` 다.
 """
 
 from .book import PositionBook
@@ -22,28 +24,52 @@ from .kiwoom_spec import InvalidOrderBody, strip_sign, validate_order_body
 from .oms import AlreadyRunning, InstanceLock, ManagedResult, OrderManager, ReconcileReport
 from .orders import OrderBlocked, OrderIntent, OrderResult, cancel_body, modify_body
 from .paper import PaperBroker
+from .schemas import (
+    CancelBody,
+    FailureLogRow,
+    FillEventRow,
+    FillJournalRow,
+    FillLogRow,
+    ModifyBody,
+    OrderBody,
+    OrderLogLine,
+    OrderLogRow,
+    OrderRecord,
+    PollFailedLogRow,
+)
 
 __all__ = [
     "AlreadyRunning",
     "Bar",
     "Broker",
+    "CancelBody",
     "EngineCore",
     "Event",
+    "FailureLogRow",
     "Fill",
+    "FillEventRow",
+    "FillJournalRow",
+    "FillLogRow",
     "Holding",
     "InstanceLock",
     "InvalidOrderBody",
     "KiwoomBroker",
     "ManagedResult",
+    "ModifyBody",
     "OpenOrder",
     "OrderBlocked",
+    "OrderBody",
     "OrderGuard",
     "OrderGuardConfig",
     "OrderIntent",
+    "OrderLogLine",
+    "OrderLogRow",
     "OrderManager",
+    "OrderRecord",
     "OrderResult",
     "OrderStatus",
     "PaperBroker",
+    "PollFailedLogRow",
     "PositionBook",
     "Quote",
     "ReconcileReport",

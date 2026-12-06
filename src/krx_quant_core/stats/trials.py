@@ -23,7 +23,8 @@ import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+
+from .schemas import TrialRow
 
 __all__ = [
     "LEDGER_NAME",
@@ -36,6 +37,8 @@ __all__ = [
 ]
 
 LEDGER_NAME = "TRIALS.jsonl"
+# config 지문 길이(sha1 16진 앞자리 수) — 원장에 쌓인 지문과 맞물리므로 바꾸지 않는다
+_FINGERPRINT_HEX = 16
 
 
 def ledger_path(label: str, *, logs_dir: Path | str) -> Path:
@@ -46,7 +49,7 @@ def ledger_path(label: str, *, logs_dir: Path | str) -> Path:
 def config_fingerprint(config: dict) -> str:
     """config 의 안정적 지문(sha1 앞 16자). 키 순서에 흔들리지 않게 정규화한다."""
     payload = json.dumps(config, sort_keys=True, default=str, ensure_ascii=False)
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:_FINGERPRINT_HEX]
 
 
 def record_trial(label: str, config: dict, *, logs_dir: Path | str,
@@ -75,7 +78,7 @@ def record_trials(
         if fp in seen:
             continue
         seen.add(fp)
-        row: dict[str, Any] = {"fingerprint": fp, "config": cfg}
+        row: TrialRow = {"fingerprint": fp, "config": cfg}
         if note:
             row["note"] = note
         # default=str — 지문(config_fingerprint)과 같은 규칙. 없으면 np.int64·date 가
@@ -109,12 +112,16 @@ def count_trials(label: str, *, logs_dir: Path | str) -> int:
     return len(_fingerprints(ledger_path(label, logs_dir=logs_dir)))
 
 
-def read_trials(label: str, *, logs_dir: Path | str) -> list[dict[str, Any]]:
-    """원장 전체를 순서대로 반환(사람이 읽거나 문서에 싣기 위한 것)."""
+def read_trials(label: str, *, logs_dir: Path | str) -> list[TrialRow]:
+    """원장 전체를 순서대로 반환(사람이 읽거나 문서에 싣기 위한 것).
+
+    줄 모양은 :func:`record_trials` 가 쓰는 :class:`~.schemas.TrialRow` 다. 읽을 때 모양을
+    검사하지는 않는다 — JSON 으로 못 읽는 줄만 건너뛴다.
+    """
     path = ledger_path(label, logs_dir=logs_dir)
     if not path.exists():
         return []
-    rows = []
+    rows: list[TrialRow] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line:

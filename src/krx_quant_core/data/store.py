@@ -27,14 +27,17 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from .. import config
+
 __all__ = ["ColumnStore", "default_root"]
 
-ROOT_ENV = "KQC_DATA"
+#: 열 캐시 루트 환경 변수. 정의는 :mod:`krx_quant_core.config`.
+ROOT_ENV = config.DATA_ROOT_ENV
 
 
 def default_root() -> Path:
-    """``$KQC_DATA`` 또는 ``~/.kqc/data``."""
-    return Path(os.environ.get(ROOT_ENV, "~/.kqc/data")).expanduser()
+    """``$KQC_DATA`` 또는 ``~/.kqc/data``. 부를 때마다 읽는다(:func:`.config.data_root`)."""
+    return config.data_root()
 
 
 def _safe(part: str) -> str:

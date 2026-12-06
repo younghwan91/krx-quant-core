@@ -21,6 +21,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .schemas import (
+    PairedBootstrapResult,
+    PairedDateBootstrapResult,
+    PeriodSummary,
+    RegimeBucket,
+)
+
 __all__ = [
     "PPY",
     "ann_sharpe",
@@ -37,12 +44,24 @@ __all__ = [
 
 PPY = 12  # periods per year (monthly return series)
 
+# 연 거래일 수 — summarize_periods 의 연환산(252/horizon 기간/년)
+_TRADING_DAYS_PER_YEAR = 252
+# 표본 std 가 이보다 작으면 퇴화(Sharpe 정의 안 됨) — stats.sharpe 와 같은 문턱
+_DEGENERATE_STD = 1e-12
+# 부트스트랩 기본 재표본 횟수(paired_bootstrap·paired_date_bootstrap 공통)
+_DEFAULT_N_BOOT = 2000
+# 95% 부트스트랩 CI 의 아래·위 분위(퍼센트)
+_CI_LO_PCT = 2.5
+_CI_HI_PCT = 97.5
+# paired_bootstrap 한 덩어리의 원소 수 상한(2²² — 임시 배열 ~32MB). 숫자엔 영향 없음
+_BOOT_CHUNK_ELEMS = 1 << 22
+
 
 def ann_sharpe(r: np.ndarray, ppy: int = PPY) -> float:
     """연환산 Sharpe = mean/std(ddof=0)·√ppy. 무위험수익률 차감 없음. 퇴화면 NaN."""
     r = np.asarray(r, float)
     r = r[np.isfinite(r)]
-    if r.size < 2 or r.std() < 1e-12:  # degenerate/no-dispersion → Sharpe undefined
+    if r.size < 2 or r.std() < _DEGENERATE_STD:  # degenerate/no-dispersion → Sharpe undefined
         return float("nan")
     return float(r.mean() / r.std() * np.sqrt(ppy))
 
@@ -90,7 +109,7 @@ def newey_west_t(x: np.ndarray, lag: int) -> tuple[float, float]:
     return float(mu), float(mu / se) if se > 0 else float("nan")
 
 
-def summarize_periods(periods: pd.DataFrame, horizon: int) -> dict:
+def summarize_periods(periods: pd.DataFrame, horizon: int) -> PeriodSummary:
     """리밸런스 기간표(``net``·``turnover`` 열) → 연환산 순 Sharpe·t·누적수익·손익비.
 
     연환산은 ``252/horizon`` 기간/년(거래일 기준)이다.
@@ -100,7 +119,7 @@ def summarize_periods(periods: pd.DataFrame, horizon: int) -> dict:
                 "mean_net": float("nan"), "hit_rate": float("nan"),
                 "cum_net": float("nan"), "avg_turnover": float("nan")}
     net = periods["net"].to_numpy()
-    per_year = 252 / horizon
+    per_year = _TRADING_DAYS_PER_YEAR / horizon
     std = net.std()
     ann = (1 + net.mean()) ** per_year - 1
     wins = net[net > 0]
@@ -150,10 +169,10 @@ def quantile_summary(merged: pd.DataFrame, quantiles: int) -> pd.DataFrame:
     return out[cols]
 
 
-def regime_buckets(returns: pd.Series, *, n: int = 4) -> list[dict]:
+def regime_buckets(returns: pd.Series, *, n: int = 4) -> list[RegimeBucket]:
     """수익열을 시간순 ``n`` 등분해 구간별 평균·부호를 보고 — 국면 지속성 점검(3+/4 양수 기대)."""
     r = returns.to_numpy(float)
-    out: list[dict] = []
+    out: list[RegimeBucket] = []
     if len(r) < n:
         return out
     b = len(r) // n
@@ -169,10 +188,10 @@ def paired_bootstrap(
     ret_b: pd.Series,
     *,
     block: int = 6,
-    n_boot: int = 2000,
+    n_boot: int = _DEFAULT_N_BOOT,
     seed: int = 0,
     ppy: int = PPY,
-) -> dict:
+) -> PairedBootstrapResult:
     """A−B 의 ΔSharpe·ΔCAGR **블록** 부트스트랩 (swing-it 판).
 
     두 수익열에서 같은 인덱스 블록을 함께 뽑아(짝·자기상관 보존) ΔSharpe·ΔCAGR 을
@@ -200,7 +219,7 @@ def paired_bootstrap(
     d_sharpe = np.empty(n_boot)
     d_cagr = np.empty(n_boot)
     # 회차마다 독립 계산이라 덩어리로 나눠도 숫자는 같다 — 임시 배열을 ~32MB 로 묶는다.
-    step = max(1, (1 << 22) // max(n, 1))
+    step = max(1, _BOOT_CHUNK_ELEMS // max(n, 1))
     for lo in range(0, n_boot, step):
         hi = min(lo + step, n_boot)
         idx = (starts[lo:hi, :, None] + offs).reshape(hi - lo, -1)[:, :n]
@@ -209,8 +228,8 @@ def paired_bootstrap(
         sa_std = ab.std(axis=1)
         sb_std = bb.std(axis=1)
         with np.errstate(divide="ignore", invalid="ignore"):
-            sa = np.where(sa_std >= 1e-12, ab.mean(axis=1) / sa_std * sqrt_ppy, np.nan)
-            sb = np.where(sb_std >= 1e-12, bb.mean(axis=1) / sb_std * sqrt_ppy, np.nan)
+            sa = np.where(sa_std >= _DEGENERATE_STD, ab.mean(axis=1) / sa_std * sqrt_ppy, np.nan)
+            sb = np.where(sb_std >= _DEGENERATE_STD, bb.mean(axis=1) / sb_std * sqrt_ppy, np.nan)
             d_sharpe[lo:hi] = sa - sb
         # CAGR 은 원래처럼 행마다 cagr() 로 낸다. prod(axis=1)·배열 ** 는 CPU 의 SIMD 경로
         # (AVX-512 의 곱 축약·SVML pow)에 따라 끝자리가 원본과 어긋났다(CI test-no-numba).
@@ -219,9 +238,11 @@ def paired_bootstrap(
     dc = d_cagr[np.isfinite(d_cagr)]
     nan2 = (float("nan"), float("nan"))
     return {
-        "d_sharpe_ci": ((float(np.percentile(ds, 2.5)), float(np.percentile(ds, 97.5)))
+        "d_sharpe_ci": ((float(np.percentile(ds, _CI_LO_PCT)),
+                         float(np.percentile(ds, _CI_HI_PCT)))
                         if ds.size else nan2),
-        "d_cagr_ci": ((float(np.percentile(dc, 2.5)), float(np.percentile(dc, 97.5)))
+        "d_cagr_ci": ((float(np.percentile(dc, _CI_LO_PCT)),
+                       float(np.percentile(dc, _CI_HI_PCT)))
                       if dc.size else nan2),
         "prob_a_better_sharpe": float((ds > 0).mean()) if ds.size else float("nan"),
         "n": n,
@@ -232,9 +253,9 @@ def paired_date_bootstrap(
     a: pd.DataFrame,
     b: pd.DataFrame,
     *,
-    n_boot: int = 2000,
+    n_boot: int = _DEFAULT_N_BOOT,
     seed: int = 0,
-) -> dict:
+) -> PairedDateBootstrapResult:
     """날짜로 짝지은 ``a - b`` 평균 차이의 i.i.d. 부트스트랩 (scalp-it 판).
 
     같은 날짜의 두 포트폴리오를 짝지어 차이를 보므로 시장 공통 변동이 상쇄된다.
@@ -260,8 +281,8 @@ def paired_date_bootstrap(
     means = diff[rng.integers(0, n, size=(n_boot, n))].mean(axis=1)
     return {
         "mean_diff": float(diff.mean()),
-        "ci_low": float(np.percentile(means, 2.5)),
-        "ci_high": float(np.percentile(means, 97.5)),
+        "ci_low": float(np.percentile(means, _CI_LO_PCT)),
+        "ci_high": float(np.percentile(means, _CI_HI_PCT)),
         "p_greater": float((means > 0).mean()),
         "n_dates": int(n),
     }

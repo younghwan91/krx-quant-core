@@ -32,6 +32,8 @@ from statistics import NormalDist
 
 import numpy as np
 
+from .schemas import DeflatedSharpeReport, THaircut
+
 __all__ = [
     "bootstrap_mean_ci",
     "deflated_sharpe",
@@ -45,6 +47,8 @@ NAN = float("nan")
 
 _EULER_MASCHERONI = 0.5772156649015329  # γ — E[max of N Gaussians] 근사에 사용
 _NORM = NormalDist()  # 표준정규 (inv_cdf=ppf, cdf)
+# 표본 std 가 이보다 작으면 퇴화(Sharpe 정의 안 됨) — metrics.ann_sharpe 와 같은 문턱
+_DEGENERATE_STD = 1e-12
 
 
 def bootstrap_mean_ci(
@@ -102,7 +106,7 @@ def probabilistic_sharpe(
     return float(_NORM.cdf(z))
 
 
-def t_haircut(n_trials: int, *, alpha: float = 0.05) -> dict:
+def t_haircut(n_trials: int, *, alpha: float = 0.05) -> THaircut:
     """Harvey-Liu 스타일 t-haircut — 시행 N 이 늘면 유의 t 문턱이 오른다(Bonferroni).
 
     단일검정 양측 α 의 문턱 t₀(≈1.96, α=0.05)는 N개 다중검정에서 α/N 로 조여져 문턱이
@@ -129,7 +133,7 @@ def deflated_sharpe(
     kurtosis: float,
     *,
     sr_std: float | None = None,
-) -> dict:
+) -> DeflatedSharpeReport:
     """Deflated Sharpe Ratio (Bailey & López de Prado 2014) — 선택편향 보정 리포트.
 
     관측 Sharpe 를 **N개 시행 중 최고를 뽑았다는 선택편향** + 비정규성 + 표본길이로 깎는다.
@@ -159,7 +163,7 @@ def deflated_sharpe(
     }
 
 
-def deflated_sharpe_from_sample(R: np.ndarray, n_trials: int) -> dict:
+def deflated_sharpe_from_sample(R: np.ndarray, n_trials: int) -> DeflatedSharpeReport:
     """표본(건당 수익·R-멀티플) → Sharpe·왜도·첨도를 계산해 :func:`deflated_sharpe` 로 리포트.
 
     Sharpe = mean / std(ddof=1). 왜도·첨도는 **모집단** 모멘트(ddof=0) 관례이고 첨도는
@@ -173,7 +177,7 @@ def deflated_sharpe_from_sample(R: np.ndarray, n_trials: int) -> dict:
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]
     n = int(len(R))
-    if n < 2 or R.std(ddof=1) < 1e-12:
+    if n < 2 or R.std(ddof=1) < _DEGENERATE_STD:
         sr = skew = kurt = NAN
     else:
         mu = R.mean()

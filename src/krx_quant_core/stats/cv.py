@@ -26,6 +26,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .schemas import FoldConsistency, RDist
+
 __all__ = [
     "Fold",
     "FoldMask",
@@ -43,6 +45,11 @@ __all__ = [
 ]
 
 Simulate = Callable[[dict], "tuple[np.ndarray, np.ndarray]"]
+
+# rdist 의 꼬리 빈도 문턱 — R ≥ 3 인 표본 비율을 tail3 로 낸다
+_TAIL_R = 3.0
+# θ 를 배울 TRAIN 최소 표본 수 기본값(fold_slices·fold_consistency 공통)
+_DEFAULT_MIN_TRAIN = 40
 
 
 class Fold(NamedTuple):
@@ -213,13 +220,13 @@ def walk_forward(
     return records
 
 
-def rdist(R: np.ndarray) -> dict:
+def rdist(R: np.ndarray) -> RDist:
     """개별표본 R-분포 요약: n·기대값R·≥3R 빈도·손익비. 복리 없음 — 개별 트레이드가 표본."""
     if len(R) == 0:
         return dict(n=0, expR=float("nan"), tail3=float("nan"), payoff=float("nan"))
     wins, losses = R[R > 0], R[R < 0]
     payoff = (wins.mean() / -losses.mean()) if len(wins) and len(losses) else float("nan")
-    return dict(n=len(R), expR=float(R.mean()), tail3=float(np.mean(R >= 3.0)), payoff=payoff)
+    return dict(n=len(R), expR=float(R.mean()), tail3=float(np.mean(R >= _TAIL_R)), payoff=payoff)
 
 
 def fold_slices(
@@ -229,7 +236,7 @@ def fold_slices(
     fold,
     frac: float,
     *,
-    min_train: int = 40,
+    min_train: int = _DEFAULT_MIN_TRAIN,
     exit_dates=None,
     max_hold=None,
     embargo_days: int = 0,
@@ -262,12 +269,12 @@ def fold_consistency(
     folds,
     frac: float,
     *,
-    min_train: int = 40,
+    min_train: int = _DEFAULT_MIN_TRAIN,
     min_sel: int = 15,
     exit_dates=None,
     max_hold=None,
     embargo_days: int = 0,
-) -> dict:
+) -> FoldConsistency:
     """여러 fold 에서 "선별이 R-분포를 굽히나" 를 재현성으로 센다(결정론 판정 아님).
 
     fold 마다 base(전부) vs 선별(feature≥θ) 기대값R 비교. 선별표본<min_sel 이면 폴드 무효.

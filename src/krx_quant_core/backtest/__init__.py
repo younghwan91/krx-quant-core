@@ -16,6 +16,7 @@ from .fills import EPS, FILL_BASES, FillBasis, limit_buy_filled, limit_sell_fill
 from .ledger import PerformanceMetrics, Trade, TradeResult, apply_costs, performance_metrics
 from .orderbook import Level, liquidity_size_multiplier, roundtrip_bp, sweep_vwap
 from .panels import adv_panel, forward_returns, lookup_panel, panel_pivot
+from .schemas import RankICRegime, RankICResult
 
 __all__ = [
     "drift_summary",
@@ -26,6 +27,8 @@ __all__ = [
     "FillBasis",
     "Level",
     "PerformanceMetrics",
+    "RankICRegime",
+    "RankICResult",
     "Trade",
     "TradeResult",
     "adv_panel",

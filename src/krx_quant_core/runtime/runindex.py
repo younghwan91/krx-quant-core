@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 from typing import Any
+
+from .. import config
 
 __all__ = ["DDL", "sync", "upsert"]
 
@@ -59,7 +60,7 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _connect() -> Any:
-    dsn = os.environ.get("KR_QUANT_DB")
+    dsn = config.db_dsn()  # data.db.resolve_dsn 과 같은 변수. .env 는 찾지 않는다
     if not dsn:
         return None
     try:
@@ -106,7 +107,9 @@ def sync(repo_root: Path | str) -> int:
                 continue
     conn = _connect()
     if conn is None:
-        raise RuntimeError("KR_QUANT_DB unset or psycopg missing — install krx-quant-core[db]")
+        raise RuntimeError(
+            f"{config.DSN_ENV} unset or psycopg missing — install krx-quant-core[db]"
+        )
     with conn:
         _write(conn, rows)
     return len(rows)

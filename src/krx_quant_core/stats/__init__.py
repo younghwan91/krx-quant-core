@@ -47,6 +47,20 @@ from .metrics import (
     spearman,
     summarize_periods,
 )
+from .schemas import (
+    DeflatedSharpeReport,
+    FoldConsistency,
+    FragilityReport,
+    PairedBootstrapResult,
+    PairedDateBootstrapResult,
+    PeriodSummary,
+    RDist,
+    RegimeBucket,
+    TailRemoval,
+    THaircut,
+    TrialRow,
+    WinConditional,
+)
 from .selection import (
     SelectionBiasReport,
     argmax_first,
@@ -65,6 +79,18 @@ from .sharpe import (
 from .trials import config_fingerprint, count_trials, ledger_path, read_trials, record_trial
 
 __all__ = [
+    "DeflatedSharpeReport",
+    "FoldConsistency",
+    "FragilityReport",
+    "PairedBootstrapResult",
+    "PairedDateBootstrapResult",
+    "PeriodSummary",
+    "RDist",
+    "RegimeBucket",
+    "THaircut",
+    "TailRemoval",
+    "TrialRow",
+    "WinConditional",
     "MatchedAlpha",
     "SelectionBiasReport",
     "argmax_first",

@@ -19,8 +19,17 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 from .._jit import njit
 from ..stats.metrics import newey_west_t, summarize_periods
+from ..stats.schemas import PeriodSummary
+from .schemas import RankICRegime, RankICResult
 
 __all__ = ["rank_ic", "rank_tilt_backtest", "staggered_tranche_backtest"]
+
+# 첫 리밸런스·IC 날짜 열 기본값 — swing-it 연구 수치에 고정(세 함수 공통)
+_DEFAULT_START_INDEX = 130
+# 평균 거래대금(ADV) 창 길이(거래일) 기본값 — 세 함수 공통
+_DEFAULT_ADV_WINDOW = 20
+# rank_ic 가 그날 IC 를 계산하는 최소 적격 종목 수(미만이면 그날을 건너뛴다)
+_MIN_IC_NAMES = 20
 
 
 @njit
@@ -62,16 +71,16 @@ def rank_tilt_backtest(
     *,
     horizon: int = 40,
     adv_floor: float = 5000.0,
-    adv_window: int = 20,
+    adv_window: int = _DEFAULT_ADV_WINDOW,
     cost_one_way: float = 0.0023,
     min_names: int = 30,
-    start_index: int = 130,
+    start_index: int = _DEFAULT_START_INDEX,
     fresh_days: int = 0,
     long_only: bool = False,
     borrow_cost_annual: float = 0.0,
     top_n: int = 0,
     age: np.ndarray | None = None,
-) -> tuple[pd.DataFrame, dict]:
+) -> tuple[pd.DataFrame, PeriodSummary]:
     """순위 가중 달러중립(또는 롱온리 초과수익) 북, 측정 비용 차감.
 
     ``horizon`` 거래일마다 리밸런스한다. ``t`` 시점 신호로 ``t+1`` 종가 진입(같은 종가
@@ -159,13 +168,13 @@ def staggered_tranche_backtest(
     step: int = 20,
     top_n: int = 40,
     adv_floor: float = 20000.0,
-    adv_window: int = 20,
-    start_index: int = 130,
+    adv_window: int = _DEFAULT_ADV_WINDOW,
+    start_index: int = _DEFAULT_START_INDEX,
     min_names: int = 20,
     cap_array: np.ndarray | None = None,
     cap_rank: tuple[int, int] | None = None,
     delisting_exit: bool = False,
-) -> tuple[pd.DataFrame, dict]:
+) -> tuple[pd.DataFrame, PeriodSummary]:
     """분할 진입 롱온리 초과수익 — ``horizon // step`` 개 트랜치를 겹쳐 보유.
 
     ``step`` 일마다 새 트랜치를 top-N 으로 짜고, 지난 트랜치들(``t - k·step``)의 북을 함께
@@ -270,13 +279,13 @@ def rank_ic(
     *,
     horizon: int = 40,
     adv_floor: float = 5000.0,
-    adv_window: int = 20,
-    start_index: int = 130,
+    adv_window: int = _DEFAULT_ADV_WINDOW,
+    start_index: int = _DEFAULT_START_INDEX,
     fresh_days: int = 0,
     n_regimes: int = 4,
     age: np.ndarray | None = None,
     return_series: bool = False,
-) -> dict:
+) -> RankICResult:
     """신호 vs 선행수익의 일별 횡단면 순위 IC + Newey-West t + 국면별 분해.
 
     적격 종목이 20개 미만인 날은 건너뛴다. HAC lag = ``horizon`` (겹치는 선행수익 보정).
@@ -308,7 +317,7 @@ def rank_ic(
             ok &= adv[:, t] >= adv_floor
         ret = C[:, t + 1 + horizon] / C[:, t + 1] - 1.0
         ok &= np.isfinite(ret)
-        if ok.sum() < 20:
+        if ok.sum() < _MIN_IC_NAMES:
             continue
         a = pd.Series(sig[ok]).rank().to_numpy()
         b = pd.Series(ret[ok]).rank().to_numpy()
@@ -318,7 +327,7 @@ def rank_ic(
 
     ic = np.array(ics)
     mean_ic, nw_t = newey_west_t(ic, horizon)
-    regimes: list[dict] = []
+    regimes: list[RankICRegime] = []
     if len(ic) >= n_regimes:
         b = len(ic) // n_regimes
         for k in range(n_regimes):
@@ -327,7 +336,7 @@ def rank_ic(
             m, tt = newey_west_t(ic[s0:s1], horizon)
             regimes.append({"start": ic_dates[s0][:7], "end": ic_dates[s1 - 1][:7],
                             "ic_mean": m, "nw_t": tt})
-    out = {
+    out: RankICResult = {
         "ic_mean": mean_ic, "ic_nw_t": nw_t, "n_days": len(ic),
         "frac_positive": float((ic > 0).mean()) if len(ic) else float("nan"),
         "regimes": regimes,

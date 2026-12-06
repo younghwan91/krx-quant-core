@@ -43,6 +43,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from krx_quant_core.config import DEFAULT_MAX_JOBS, cache_root, max_jobs_cap
 from krx_quant_core.runtime.gitstate import git_dirty, git_head, resolve_trials_dir
 from krx_quant_core.runtime.runs import DataSpec, start_run
 from krx_quant_core.stats.sharpe import deflated_sharpe_from_sample
@@ -50,7 +51,8 @@ from krx_quant_core.stats.trials import config_fingerprint, count_trials, record
 
 __all__ = ["SweepResult", "grid", "run_sweep"]
 
-_DEFAULT_MAX_JOBS = 14
+#: ``$KQC_MAX_JOBS`` 가 없을 때의 병렬 상한(14). 정의는 :mod:`krx_quant_core.config`.
+_DEFAULT_MAX_JOBS = DEFAULT_MAX_JOBS
 
 
 def grid(**axes: Sequence[Any]) -> list[dict[str, Any]]:
@@ -61,7 +63,8 @@ def grid(**axes: Sequence[Any]) -> list[dict[str, Any]]:
 
 
 def _default_n_jobs() -> int:
-    cap = int(os.environ.get("KQC_MAX_JOBS", _DEFAULT_MAX_JOBS))
+    # 모듈 전역 _DEFAULT_MAX_JOBS 를 부를 때 넘긴다 — 예전처럼 그 값을 바꾸면 따라간다.
+    cap = max_jobs_cap(default=_DEFAULT_MAX_JOBS)
     return max(1, min((os.cpu_count() or 2) - 2, cap))
 
 
@@ -226,7 +229,7 @@ def run_sweep(
     cache_dir = None
     # dirty 트리면 캐시를 읽지도 쓰지도 않는다 — 모듈 docstring 참고.
     if cache and not git_dirty(repo_root):
-        cache_dir = Path(os.environ.get("KQC_CACHE", "~/.kqc/cache")).expanduser() / label
+        cache_dir = cache_root() / label
 
     sweep_config = {
         "sweep_n": len(configs),

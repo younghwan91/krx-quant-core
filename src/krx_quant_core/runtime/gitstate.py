@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from pathlib import Path
+
+from .. import config
 
 __all__ = [
     "git_dirty",
@@ -60,7 +61,8 @@ def git_dirty(repo: Path | str) -> bool:
 
 
 def runs_root(repo_root: Path | str) -> Path:
-    base = os.environ.get("KQC_RUNS_ROOT") or str(repo_root)
+    # 빈 문자열이면 repo_root 로 돌아간다. ``~`` 는 확장하지 않는다(예전 그대로).
+    base = config.runs_root_override() or str(repo_root)
     return Path(base) / "research" / "runs"
 
 
