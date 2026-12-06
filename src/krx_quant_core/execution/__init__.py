@@ -21,7 +21,14 @@ from .guards import (
 )
 from .kiwoom_broker import KiwoomBroker
 from .kiwoom_spec import InvalidOrderBody, strip_sign, validate_order_body
-from .oms import AlreadyRunning, InstanceLock, ManagedResult, OrderManager, ReconcileReport
+from .oms import (
+    AlreadyRunning,
+    InstanceLock,
+    ManagedResult,
+    OrderManager,
+    ReconcileReport,
+    RestoreReport,
+)
 from .orders import OrderBlocked, OrderIntent, OrderResult, cancel_body, modify_body
 from .paper import PaperBroker
 from .schemas import (
@@ -30,12 +37,15 @@ from .schemas import (
     FillEventRow,
     FillJournalRow,
     FillLogRow,
+    KillStateRow,
     ModifyBody,
+    OmsStateSnapshot,
     OrderBody,
     OrderLogLine,
     OrderLogRow,
     OrderRecord,
     PollFailedLogRow,
+    StateRestoreLogRow,
 )
 
 __all__ = [
@@ -53,9 +63,11 @@ __all__ = [
     "Holding",
     "InstanceLock",
     "InvalidOrderBody",
+    "KillStateRow",
     "KiwoomBroker",
     "ManagedResult",
     "ModifyBody",
+    "OmsStateSnapshot",
     "OpenOrder",
     "OrderBlocked",
     "OrderBody",
@@ -73,6 +85,8 @@ __all__ = [
     "PositionBook",
     "Quote",
     "ReconcileReport",
+    "RestoreReport",
+    "StateRestoreLogRow",
     "Strategy",
     "StrategyContext",
     "Trade",
