@@ -4,7 +4,8 @@
 여기서는 Postgres 면 ``COPY (SELECT …) TO STDOUT (FORMAT csv)`` 로 받아 pandas C 파서에 바로
 넘긴다 — 하루치 틱(190만 행) 기준 ``read_sql`` 7.6s → 4.5s, 행 튜플·object 열을 만들지 않는다.
 
-드라이버는 psycopg(3) 가 있으면 그것, 없으면 psycopg2(소비 레포 셋 다 psycopg2). 그 밖의 DB-API
+드라이버는 psycopg(3) 가 있으면 그것, 없으면 psycopg2(소비 레포 셋 다 psycopg2). psycopg2 폴백은
+best-effort 다 — 어느 extra 에도 없고 CI 도 psycopg2 로 돌지 않는다(미검증). 그 밖의 DB-API
 연결(sqlite — 테스트용)은 커서로 읽는다. SQL 은 이 패키지 안에서만 만들고 값은
 :func:`sql_literal` 로 검증해 넣는다(``COPY`` 는 서버측 파라미터를 받지 않는다).
 """

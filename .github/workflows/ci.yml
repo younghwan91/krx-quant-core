@@ -17,6 +17,9 @@ concurrency:
   cancel-in-progress: true
 
 # 잡 id(lint·release-check·test·test-no-numba)는 ruleset 필수 체크 이름이다 — 바꾸지 말 것.
+# 서드파티 액션은 40자 커밋 SHA 로 고정하고 태그는 주석으로 남긴다 — 움직이는 태그가 CI 에서 남의 코드를
+# 돌리지 못하게(publish.yml·commit-identity.yml 도 같다. tests/test_workflow_pins.py 가 강제한다).
+# 올릴 때: gh api repos/<o>/<r>/git/ref/tags/<tag> 로 SHA 를 얻고(annotated 태그면 git/tags/<sha> 로 한 번 더 푼다).
 # pip 캐시는 설치가 무거운 잡에만 켠다. 키가 OS·파이썬·pyproject 해시라 3.12 잡끼리
 # 같은 키를 쓴다 — ruff·build 만 까는 잡이 먼저 저장하면 큰 잡이 쓸모없는 캐시를 받는다.
 jobs:
@@ -24,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
       - run: pip install ruff==0.16.2
@@ -36,8 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
       - run: pip install build
@@ -51,15 +54,16 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
       # numba 가속 경로 + numba/폴백 동일성 테스트(서브프로세스)까지 돈다.
       # [portfolio](cvxpy)도 넣어 portfolio.optimize 테스트가 여기서 실제로 돈다(no-numba 잡에선 skip).
-      - run: pip install -e ".[dev,fast,portfolio]"
+      # [opt](optuna)도 넣는다 — 없으면 test_sweep.py 의 optuna_search 테스트가 importorskip 으로 늘 skip 된다.
+      - run: pip install -e ".[dev,fast,portfolio,opt]"
       - run: pytest -q
 
   test-no-numba:
@@ -67,8 +71,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
           cache: pip
@@ -85,8 +89,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
           cache: pip

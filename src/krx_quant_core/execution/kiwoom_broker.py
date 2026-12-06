@@ -236,7 +236,7 @@ class KiwoomBroker:
         fn = self._api.order.buy_order if intent.side == "buy" else self._api.order.sell_order
         try:
             resp = fn(**body)
-        except Exception as exc:  # noqa: BLE001 — 어떤 예외든 결과로 감싼다. 재시도 안 함.
+        except Exception as exc:  # 의도적 광범위 except — 어떤 예외든 결과로 감싼다. 재시도 안 함.
             return self._result_from_exception(intent, exc, fallback_ord_no=None)
         return self._result_from_response(intent, resp, fallback_ord_no=None)
 
@@ -258,7 +258,7 @@ class KiwoomBroker:
             return OrderResult(intent=intent, dry_run=True, submitted=False)
         try:
             resp = self._api.order.cancel_order(**body)
-        except Exception as exc:  # noqa: BLE001 — 재시도 안 함, 결과로 감싼다.
+        except Exception as exc:  # 의도적 광범위 except — 재시도 안 함, 결과로 감싼다.
             return self._result_from_exception(intent, exc, fallback_ord_no=str(ord_no))
         return self._result_from_response(intent, resp, fallback_ord_no=str(ord_no))
 
@@ -363,7 +363,7 @@ class KiwoomBroker:
         """
         try:
             return fn(**kwargs)
-        except Exception:  # noqa: BLE001 — 1회 재시도, 두 번째도 실패하면 올린다.
+        except Exception:  # 의도적 광범위 except — 1회 재시도, 두 번째도 실패하면 올린다.
             return fn(**kwargs)
 
     def holdings(self) -> dict[str, Holding]:

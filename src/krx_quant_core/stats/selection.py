@@ -79,7 +79,7 @@ def eligible_rows(rows: Sequence[Row], *, key: str, n_key: str, min_n: int) -> l
     for r in rows:
         n = r.get(n_key, 0)
         v = r.get(key)
-        if n is None or n < min_n or v is None or v != v:  # noqa: PLR0124 (NaN 검사)
+        if n is None or n < min_n or v is None or v != v:  # v != v 는 NaN 검사
             continue
         out.append(r)
     return out

@@ -45,7 +45,7 @@ def _x0(sp: Space) -> np.ndarray:
 def ref_cma_bipop_x0(fitness, n_cont, disc_sizes, *, budget, seed, x0=None, sigma0=0.3, stall=True,
                      opt_cls=None, x_restart=None):
     if opt_cls is None:
-        from cmaes import CMAwM as opt_cls  # noqa: N813
+        from cmaes import CMAwM as opt_cls
     dim = n_cont + len(disc_sizes)
     bounds = np.array([[0.0, 1.0]] * n_cont + [[0.0, float(k - 1)] for k in disc_sizes])
     steps = np.array([0.0] * n_cont + [1.0] * len(disc_sizes))
