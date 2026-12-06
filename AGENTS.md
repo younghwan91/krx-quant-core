@@ -42,7 +42,7 @@ uv run kqc pins                          # ~/git/<소비레포> 의 핀·lock �
 
 CI(`.github/workflows/ci.yml`)는 lint·release-check·3.11~3.13 × `[dev,fast,portfolio,opt]`·numba 없는 `[dev]` 잡을 따로 돈다 —
 numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `typecheck`(mypy) 잡은 이제 막는다 — 오류가 하나라도 있으면 실패한다
-(ruleset 필수 체크에 `typecheck` 를 더하는 것은 메인테이너가 레포 설정에서 따로 한다). ruff·mypy 핀을 올릴 땐 ci.yml·
+(ruleset "main via PR" 의 필수 체크에도 들어 있다). ruff·mypy 핀을 올릴 땐 ci.yml·
 `.pre-commit-config.yaml`·이 문서·CONTRIBUTING.md 를 같이. `git push` 때 전역 pre-push 훅이 ci.yml 을 로컬에서 다시 돌려 몇 분 걸린다
 (멈춘 게 아니다. 공용 머신이 붐빌 때는 `SKIP_CI_LOCAL=1 git push` — GitHub CI 가 같은 검사를 돈다).
 
