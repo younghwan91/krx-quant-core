@@ -36,6 +36,10 @@ ENV_FILE_ENV = config.ENV_FILE_ENV
 # 패턴 문자열이 예전 리터럴과 한 글자도 다르지 않다.
 _DSN_LINE = re.compile(rf"^\s*(?:export\s+)?{re.escape(DSN_ENV)}\s*=\s*(.+?)\s*$", re.M)
 _CODE = re.compile(r"^[0-9A-Z]{6}$")
+#: :func:`connect` 가 넣는 기본 접속 타임아웃(초). libpq 기본은 무제한이라 방화벽이 패킷을 조용히
+#: 버리면 OS TCP 재시도가 끝날 때까지(2분+) 매달렸다(감사 L15, 2026-11-09 DB 장애 유형).
+#: 접속이 되는 경우의 결과는 바뀌지 않는다 — 접속 단계에만 걸린다.
+CONNECT_TIMEOUT_S = 10
 
 
 def _dsn_from_env_file(path: Path) -> str | None:
@@ -97,6 +101,11 @@ def resolve_dsn(dsn: str | None = None, *, search_from: Path | str | None = None
 def connect(dsn: str | None = None, **kwargs: Any) -> Any:
     """Postgres 연결 — psycopg(3) 가 있으면 그것, 없으면 psycopg2. DSN 은 :func:`resolve_dsn`.
 
+    접속 타임아웃 기본값은 :data:`CONNECT_TIMEOUT_S` 초다. 호출부가 ``connect_timeout`` 을 주면
+    그 값을 쓰고(``None`` 이면 드라이버가 인자를 버려 libpq 기본 = 무제한), DSN 문자열에
+    ``connect_timeout`` 이 있으면 그 값을 존중해 덧붙이지 않는다(인자가 DSN 값을 덮기 때문). 시간
+    안에 못 붙으면 드라이버 ``OperationalError`` 가 난다 — 매달리는 대신 실패한다.
+
     Args:
         dsn: 접속 DSN(``None`` 이면 :func:`resolve_dsn` 이 찾는다).
         **kwargs: 드라이버 ``connect`` 에 그대로 넘기는 인자.
@@ -108,6 +117,8 @@ def connect(dsn: str | None = None, **kwargs: Any) -> Any:
         ImportError: psycopg·psycopg2 둘 다 없을 때.
     """
     target = resolve_dsn(dsn)
+    if "connect_timeout" not in kwargs and "connect_timeout" not in target:
+        kwargs["connect_timeout"] = CONNECT_TIMEOUT_S
     try:
         import psycopg  # type: ignore[import-not-found]
 
