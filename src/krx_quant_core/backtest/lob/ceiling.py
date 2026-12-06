@@ -241,6 +241,7 @@ def ceiling_table(
     lo: int = 300,
     hi: int = 22800 - 600,
     fill_sec: int = 10,
+    fill_detail: bool = False,
 ) -> pd.DataFrame:
     """여러 종목·일의 ``(bid, ask)`` 초 격자에서 지평×진입방식 천장 요약표.
 
@@ -256,12 +257,20 @@ def ceiling_table(
         lo: 진입 허용 구간 시작 초.
         hi: 진입 허용 구간 끝 초(미포함).
         fill_sec: 비관 메이커 관통 대기 초.
+        fill_detail: 참이면 ``maker_pessimistic`` 행에 ``through_fill_rate``·``n_filled``·
+            ``n_truncated`` 열을 더한다(옵트인, 다른 kind 행은 nan). 기존 ``fill_rate`` 는
+            ``maker_pessimistic`` 수익이 유한한 비율이라, 체결은 됐지만 체결 초 다음부터 장
+            마감까지 ``horizon`` 초가 안 남아 :func:`window_max` 가 nan 인 표본을 **미체결로
+            센다**(``H=7200`` 이면 기본 구간의 약 30%). ``through_fill_rate`` 는 지평과 무관한
+            관통 체결 비율(``through_fill_second >= 0``), ``n_truncated`` 는 그중 창이 잘려
+            수익을 못 잰 수다.
+            기본 ``False`` 의 열·값은 그대로다.
 
     Returns:
         ``horizon``·``kind`` 별 한 행인 요약 프레임.
     """
     acc: dict[int, dict[str, list[np.ndarray]]] = {
-        h: {k: [] for k in ("tk", "mk", "mp", "stk", "smk")} for h in horizons
+        h: {k: [] for k in ("tk", "mk", "mp", "stk", "smk", "fill", "trunc")} for h in horizons
     }
     sl = slice(lo, hi)
     for bid, ask in paths:
@@ -275,6 +284,13 @@ def ceiling_table(
             mp = maker_pessimistic(bid, e_fill, window_max(ask, h), cost=cost)
             for key, arr in (("tk", tk), ("mk", mk), ("mp", mp), ("stk", stk), ("smk", smk)):
                 acc[h][key].append(arr[sl][ok])
+            if fill_detail:
+                n = len(bid)
+                filled = e_fill >= 0
+                # window_max(ask, h)[e+1] 는 e+1 > n−h 면 nan — 체결은 됐는데 창이 잘린 표본.
+                trunc = filled & (e_fill + 1 > n - h)
+                acc[h]["fill"].append(filled[sl][ok])
+                acc[h]["trunc"].append(trunc[sl][ok])
     rows = []
     names = {
         "tk": "taker",
@@ -289,5 +305,11 @@ def ceiling_table(
             rec = {"horizon": int(h), "kind": kind, **_stats(x)}
             if key == "mp":
                 rec["fill_rate"] = float(np.isfinite(x).sum() / max(len(x), 1))
+                if fill_detail:
+                    f = np.concatenate(acc[h]["fill"]) if acc[h]["fill"] else np.empty(0, bool)
+                    tr = np.concatenate(acc[h]["trunc"]) if acc[h]["trunc"] else np.empty(0, bool)
+                    rec["through_fill_rate"] = float(f.sum() / max(len(f), 1))
+                    rec["n_filled"] = int(f.sum())
+                    rec["n_truncated"] = int(tr.sum())
             rows.append(rec)
     return pd.DataFrame(rows)
