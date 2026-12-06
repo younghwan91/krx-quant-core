@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -56,6 +57,8 @@ __all__ = [
     "OrderManager",
     "ReconcileReport",
 ]
+
+_log = logging.getLogger(__name__)
 
 
 class AlreadyRunning(RuntimeError):
@@ -192,6 +195,12 @@ class OrderManager:
       전에 센다). 기본 ``False`` 는 "나간 주문만 센다".
     - ``loss_eps``: 승패 판정에서 ``cum < -loss_eps`` 를 손실로 본다. scalp-it 은 ``1e-9``
       (본전은 승).
+    - ``exit_reserve_own_only``: 청산 가용 수량 = 보유 − 걸린 매도 잔량에서, 보유를 **장부**로
+      셀 때는 걸린 매도도 :attr:`own_orders` 의 것만 뺀다. 기본 ``False`` 는 계좌의 모든 매도
+      잔량을 빼서, 공유 계좌에서 다른 데몬의 매도가 걸려 있으면 내 청산이 "보유 초과"로 막힌다
+      (청산은 막지 않는다는 원칙과 충돌 — AUDIT_MASTER H5). 켜기 전에 재시작 때 이전 세션의
+      주문번호를 :attr:`own_orders` 에 되살려야 한다 — 비어 있으면 재시작 전에 걸어 둔 내
+      매도를 예약하지 못해 같은 포지션을 두 번 청산 주문할 수 있다.
     """
 
     def __init__(
@@ -208,6 +217,7 @@ class OrderManager:
         guard_sells: bool = False,
         count_rejected: bool = False,
         loss_eps: float = 0.0,
+        exit_reserve_own_only: bool = False,
     ) -> None:
         self.broker = broker
         self.guard = guard
@@ -220,6 +230,7 @@ class OrderManager:
         self._guard_sells = guard_sells
         self._count_rejected = count_rejected
         self._loss_eps = float(loss_eps)
+        self._exit_reserve_own_only = exit_reserve_own_only
         #: 이 매니저가 낸 주문번호(정규화). 상태가 SUBMITTED·UNKNOWN 이고 번호가 있는 것.
         self.own_orders: set[str] = set()
         #: 다른 주체(같은 계좌의 다른 데몬·HTS 수동 주문 등)의 체결 — 장부·킬에 반영 안 함.
@@ -306,7 +317,8 @@ class OrderManager:
             return self._finish(self._blocked(intent, f"청산 수량이 1주 미만: {qty}"))
         held = self._held_for_exit(code)
         if held is not None:
-            available = held - self._pending_sell_qty(code)
+            own_only = self._exit_reserve_own_only and self.book.position(code) is not None
+            available = held - self._pending_sell_qty(code, own_only=own_only)
             if qty > available:
                 return self._finish(
                     self._blocked(intent, f"청산 수량이 보유 초과: {qty} > {available}")
@@ -390,6 +402,18 @@ class OrderManager:
                 self.unmatched_fills.append(fill)
                 self._log_row({**self._fill_row(fill), "event": "unmatched_fill", "error": str(e)})
                 continue
+            except Exception as e:  # journal I/O 등 — 남은 fill 을 잃지 않게 각각 처리한다
+                # journal 쓰기에서 터졌다면 메모리 장부는 이미 반영됐을 수 있다 — 킬스위치는
+                # 이 fill 손익을 모른다. 이벤트명을 달리 남겨 사람이 reconcile 로 대사한다.
+                self.unmatched_fills.append(fill)
+                self._log_row(
+                    {
+                        **self._fill_row(fill),
+                        "event": "book_apply_failed",
+                        "error": f"{type(e).__name__}: {e}",
+                    }
+                )
+                continue
             if fill.side != "sell":
                 continue
             cum = self._open_realized.get(fill.code, 0.0) + realized
@@ -434,13 +458,18 @@ class OrderManager:
             return None
         return broker_pos.qty if broker_pos is not None else 0
 
-    def _pending_sell_qty(self, code: str) -> int:
-        """브로커에 걸린 이 종목 매도 잔량. 조회 실패면 0(예약 없이 내보낸다 — 이유는 위와 같다)."""
+    def _pending_sell_qty(self, code: str, *, own_only: bool = False) -> int:
+        """브로커에 걸린 이 종목 매도 잔량. 조회 실패면 0(예약 없이 내보낸다 — 이유는 위와 같다).
+
+        ``own_only`` 면 :attr:`own_orders` 에 있는 주문의 잔량만 센다.
+        """
         try:
             return sum(
                 o.remaining
                 for o in self.broker.open_orders()
-                if o.code == code and o.side == "sell"
+                if o.code == code
+                and o.side == "sell"
+                and (not own_only or normalize_ord_no(o.ord_no) in self.own_orders)
             )
         except Exception as e:
             self._log_failure("open_orders_failed", code, e)
@@ -506,9 +535,17 @@ class OrderManager:
         return managed
 
     def _log_row(self, row: dict[str, object]) -> None:
+        # 주문 로그는 broker.submit **뒤에** 쓴다 — 여기서 예외가 나가면 이미 나간 주문이
+        # 호출부에 "실패"로 보이고, 예외를 재시도로 다루는 데몬이 같은 주문을 두 번 낸다.
+        # sync 안에서는 커서가 이미 넘어간 남은 fill 을 잃는다. 그래서 어떤 실패도 삼키고
+        # 표준 로거에 행 전체를 남긴다. 직렬화는 default=str — 지금 직렬화되는 행은 그대로다.
         if self._order_log is None:
             return
-        self._order_log.parent.mkdir(parents=True, exist_ok=True)
-        with open(self._order_log, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            f.flush()
+        try:
+            line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
+            self._order_log.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._order_log, "a", encoding="utf-8") as f:
+                f.write(line)
+                f.flush()
+        except Exception:
+            _log.error("order_log write failed (%s): %r", self._order_log, row, exc_info=True)
