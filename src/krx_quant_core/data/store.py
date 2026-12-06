@@ -136,29 +136,76 @@ class ColumnStore:
         return set(columns) <= self.columns(key)
 
     def read(
-        self, key: str, columns: Iterable[str], *, mmap: bool = True
+        self,
+        key: str,
+        columns: Iterable[str],
+        *,
+        mmap: bool = True,
+        heap: Iterable[str] = (),
     ) -> dict[str, NDArray[Any]]:
         """열 배열들. ``mmap`` 이면 읽기 전용 메모리 맵(복사 없음), 아니면 힙에 읽는다.
+
+        **한 호출의 열은 모두 한 세대에서 온다** — 메타를 한 번 읽어 세대 번호를 고정하고 그 세대
+        디렉터리의 파일만 연다. 서로 맞물린 열(``codes`` 와 ``code_idx``, ``ptr`` 와 행 열)은 반드시
+        한 호출로 읽는다. 호출을 둘로 나누면 그 사이 다른 프로세스의 ``replace`` 가 끼어 두 세대가
+        섞이고, 종목 라벨이 조용히 틀린다(감사 D9). 힙으로 읽어야 하는 열은 ``heap`` 으로 같이 준다.
+
+        파일을 여는 도중 세대가 두 번 바뀌어 고정한 세대가 지워졌으면(``FileNotFoundError``) 메타를
+        다시 읽고 **새 세대에서 처음부터 한 번** 다시 읽는다 — 섞인 결과는 내지 않는다. 메타의
+        세대가 그대로인데 파일이 없으면(저장된 적 없는 열) 그대로 예외를 낸다.
 
         Args:
             key: 캐시 키.
             columns: 읽을 열 이름들.
             mmap: 읽기 전용 메모리 맵으로 열지 여부.
+            heap: ``mmap`` 과 상관없이 힙으로 읽을 열(``columns`` 뒤에 붙는다). 작은 색인
+                배열(``codes``·``ptr``)처럼 복사본이 필요한 열.
 
         Returns:
-            열 이름 → 배열.
+            열 이름 → 배열(``columns`` 다음 ``heap`` 순서).
 
         Raises:
             KeyError: 키가 캐시돼 있지 않을 때.
+            FileNotFoundError: 지금 세대에 없는 열을 달랄 때.
         """
+        names = list(columns)
+        heap_names = list(heap)
         meta = self.meta(key)
-        if meta is None:
-            raise KeyError(f"{self.dataset}/{key} is not cached")
-        d = self.path(key) / f"g{meta.get('gen', 0)}"
+        for retry in (False, True):
+            if meta is None:
+                raise KeyError(f"{self.dataset}/{key} is not cached")
+            gen = meta.get("gen", 0)
+            try:
+                return self._read_gen(key, gen, names, heap_names, mmap)
+            except FileNotFoundError:
+                meta = self.meta(key)
+                if retry or meta is None or meta.get("gen", 0) == gen:
+                    raise
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _read_gen(
+        self, key: str, gen: int, columns: list[str], heap: list[str], mmap: bool
+    ) -> dict[str, NDArray[Any]]:
+        """세대 ``gen`` 디렉터리에서만 열을 연다(:meth:`read` 의 본체).
+
+        Args:
+            key: 캐시 키.
+            gen: 고정한 세대 번호.
+            columns: ``mmap`` 규칙을 따르는 열.
+            heap: 늘 힙으로 읽는 열.
+            mmap: ``columns`` 를 읽기 전용 메모리 맵으로 열지 여부.
+
+        Returns:
+            열 이름 → 배열.
+        """
+        d = self.path(key) / f"g{gen}"
         mode = "r" if mmap else None
-        return {
+        out = {
             c: np.load(d / f"{_safe(c)}.npy", mmap_mode=mode, allow_pickle=False) for c in columns
         }
+        for c in heap:
+            out[c] = np.load(d / f"{_safe(c)}.npy", mmap_mode=None, allow_pickle=False)
+        return out
 
     @contextlib.contextmanager
     def lock(self, key: str) -> Iterator[None]:

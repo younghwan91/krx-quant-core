@@ -217,7 +217,7 @@ a.alpha, a.ci_low, a.ci_high, a.by_stratum
 
 ## Data Layer (`data`) — Read Once, Columnar `mmap`
 
-Reads Postgres (`KR_QUANT_DB`) via `COPY … TO STDOUT`, stores each column as `.npy`, and opens via `mmap` thereafter. Only requested columns touch disk, and 16 workers reading the same day share one page cache. Cache directory `$KQC_DATA` (default `~/.kqc/data`). Opt-in, leaving existing adapters intact. Only closed days (before KST today) are cached; today always queries DB.
+Reads Postgres (`KR_QUANT_DB`) via `COPY … TO STDOUT`, stores each column as `.npy`, and opens via `mmap` thereafter. Only requested columns touch disk, and 16 workers reading the same day share one page cache. Cache directory `$KQC_DATA` (default `~/.kqc/data`). Opt-in, leaving existing adapters intact. Only closed days (before KST today) are cached; today always queries DB. A closed day whose last row is earlier than `DatasetSpec.complete_after` (ticks·quotes 15:15, minute bars 15:30 — 19:30 on aftermarket days) looks partially collected and is not cached (`IncompleteDayWarning`; `require_complete=False` restores the old rule). The yearly daily-bar fingerprint sums OHLC, volume and trade value as integers, so a correction to any of them re-fetches (cache `v2/`). `connect()` defaults to a 10-second connect timeout.
 
 ```python
 from datetime import date

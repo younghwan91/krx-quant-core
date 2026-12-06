@@ -92,11 +92,11 @@ def test_empty_day_not_cached_and_refresh(tmp_path):  # M1
     assert len(D.load_ticks(day, conn=con, store=st, today=TODAY)) == 0
     assert not st.columns(day.isoformat())
     con.execute(
-        "insert into ticks values ('005930','2026-10-07 09:00:01',0,100,1,1,100,1,99,100,'')"
+        "insert into ticks values ('005930','2026-10-07 15:19:01',0,100,1,1,100,1,99,100,'')"
     )
     assert len(D.load_ticks(day, conn=con, store=st, today=TODAY)) == 1  # 백필이 보인다
     con.execute(
-        "insert into ticks values ('005930','2026-10-07 09:00:02',0,100,1,1,100,1,99,100,'')"
+        "insert into ticks values ('005930','2026-10-07 15:19:02',0,100,1,1,100,1,99,100,'')"
     )
     assert len(D.load_ticks(day, conn=con, store=st, today=TODAY)) == 1  # 닫힌 날 캐시
     assert len(D.load_ticks(day, conn=con, store=st, today=TODAY, refresh=True)) == 2

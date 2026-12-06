@@ -264,7 +264,10 @@ a.alpha, a.ci_low, a.ci_high, a.by_stratum
 
 Postgres(`KR_QUANT_DB`)를 `COPY … TO STDOUT` 으로 읽어 열마다 `.npy` 로 저장하고 다음부터 `mmap` 으로 연다. 필요한 열만
 디스크에서 올라오고, 16 워커가 같은 날을 읽어도 페이지 캐시 한 벌이다. 캐시 위치 `$KQC_DATA`(기본 `~/.kqc/data`). 옵트인이라
-기존 어댑터는 그대로 돈다. 닫힌 날(KST 오늘 이전)만 캐시하고 오늘은 매번 DB.
+기존 어댑터는 그대로 돈다. 닫힌 날(KST 오늘 이전)만 캐시하고 오늘은 매번 DB. 닫힌 날이라도 마지막 행이
+`DatasetSpec.complete_after` 시각(체결·호가 15:15, 분봉 15:30 — 애프터마켓일은 19:30)보다 이르면 수집이 덜 끝난 날로 보고
+캐시하지 않는다(`IncompleteDayWarning`, `require_complete=False` 로 예전 동작). 일봉 연도 캐시 지문은 OHLC·거래량·거래대금
+정수 합이라 어느 열을 정정해도 다시 받는다(캐시 `v2/`). `connect()` 는 접속 타임아웃 10초가 기본이다.
 
 ```python
 from datetime import date
