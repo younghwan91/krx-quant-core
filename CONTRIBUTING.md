@@ -36,7 +36,7 @@ uvx pre-commit run --all-files                      # ruff·YAML/TOML·병합 �
 
 - mypy 는 프로젝트 의존성(numpy·pandas·kiwoom-client)을 읽어야 해서 `uvx mypy` 가 아니라 `uv run --with` 로 돌립니다.
 - CI 의 `typecheck` 잡은 아직 실패해도 PR 을 막지 않습니다. 오류가 0 이 되면 막는 검사로 바꿉니다. 새 코드에서 오류를 늘리지 말아 주세요.
-- `.pre-commit-config.yaml` 은 `pre-commit install` 로 훅을 걸어도 되고, 위처럼 커밋 전에 손으로 돌려도 됩니다.
+- `.pre-commit-config.yaml` 은 `pre-commit install` 로 훅을 걸어도 되고, 위처럼 손으로 돌려도 됩니다. 전역 `core.hooksPath` 훅을 쓰는 환경에서는 그 훅이 커밋마다 `uvx pre-commit run` 을 돌립니다.
 
 ## 바꾸기 전에 지킬 것
 

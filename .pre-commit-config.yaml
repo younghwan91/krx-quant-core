@@ -1,6 +1,6 @@
-# 커밋 전 빠른 검사. 수동 실행용이다:
+# 커밋 전 빠른 검사:
 #   uvx pre-commit run --all-files
-# 전역 core.hooksPath 가 잡혀 있으면 `pre-commit install` 은 거부된다 — 훅 설치 없이 위처럼 돌린다.
+# 전역 core.hooksPath 훅은 이 파일이 있으면 커밋마다 `uvx pre-commit run` 을 돌린다(`pre-commit install` 은 거부된다).
 # ruff 버전은 ci.yml lint 잡·pyproject [dev] 의 ruff==0.16.2 와 같이 올린다.
 # mypy 는 여기 넣지 않았다 — 프로젝트 의존성이 필요해서 `uv run --with mypy==… mypy` 로 돈다(CONTRIBUTING.md).
 repos:
