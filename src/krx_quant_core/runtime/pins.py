@@ -23,7 +23,9 @@ PACKAGE = "krx-quant-core"
 #: 기본 점검 대상. 없는 디렉터리는 조용히 건너뛴다.
 DEFAULT_REPOS: tuple[str, ...] = ("scalp-it", "daytrade-it", "swing-it")
 
-_REQ = re.compile(r"^\s*krx[-_]quant[-_]core\s*(\[[^\]]*\])?\s*(?P<spec>[^;#]*)")
+# 이름 뒤 ``(?![\w.-])`` — 이름이 거기서 끝나야 한다. 없으면 ``krx-quant-core-tools==1.0`` 을
+# 이 패키지의 ``-tools==1.0`` 명세로 읽는다(AUDIT L9). ``.`` 도 PEP 508 이름 글자라 같이 막는다.
+_REQ = re.compile(r"^\s*krx[-_]quant[-_]core(?![\w.-])\s*(\[[^\]]*\])?\s*(?P<spec>[^;#]*)")
 
 
 @dataclass(frozen=True)
