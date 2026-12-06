@@ -49,8 +49,8 @@ def db():
     for day in (DAY, TODAY):
         for code in ("005930", "000660", "123456"):
             px = 10000
-            for k in range(400):
-                s = 9 * 3600 + int(k * 50 + rng.integers(0, 3))
+            for k in range(400):  # 09:00 ~ 15:19 — 수집기 종료(15:20) 직전까지 온 완결 날
+                s = 9 * 3600 + int(k * 57 + rng.integers(0, 3))
                 ts = f"{day} {s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
                 px += int(rng.integers(-1, 2)) * 10
                 side = int(rng.choice([-1, 1]))
@@ -60,8 +60,9 @@ def db():
                     lv = [px - 10 * i for i in range(10)] + list(rng.integers(1, 9000, 10))
                     lv += [px + 10 * i for i in range(1, 11)] + list(rng.integers(1, 9000, 10))
                     rows_q.append((code, ts, *map(int, lv), 100000, 90000, None, "{}"))
-            for m in range(30):
-                ts = f"{day} 09:{m:02d}:00"
+            # 09:00~09:29 + 정규장 종가 봉 + 애프터마켓 마지막 봉 — 완결 날(complete_after)
+            for hm in [f"09:{m:02d}" for m in range(30)] + ["15:30", "19:59"]:
+                ts = f"{day} {hm}:00"
                 rows_m.append((code, ts, 1000.0, 1010.0, 990.0, 1005.0, 100, 100500.0))
     con.executemany(f"insert into ticks values ({','.join('?' * 10)}, '{{}}')", rows_t)
     con.executemany(f"insert into quotes values ({','.join('?' * 46)})", rows_q)
