@@ -57,6 +57,7 @@ src/krx_quant_core/
 │   ├── guards.py        OrderGuard, OrderGuardConfig, evaluate_order, count_limit_reason, holdings_block_reason
 │   ├── book.py          PositionBook (평단·실현손익, journal 로 복원)
 │   ├── oms.py           OrderManager(buy·sell·cancel·sync·reconcile), InstanceLock, AlreadyRunning
+│   ├── oms_state.py     OrderManager 재시작 복원 상태 파일(옵트인 state_path) — 검증·원자적 쓰기
 │   └── engine.py        EngineCore, Strategy(Protocol), StrategyContext, Quote/Trade/Bar 이벤트
 ├── risk/
 │   ├── disclosure.py    classify_disclosure_severity, RiskGate, RiskGateConfig, DisclosureSeverity

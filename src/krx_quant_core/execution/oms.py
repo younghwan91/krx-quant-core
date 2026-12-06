@@ -20,11 +20,15 @@ scalp-it·daytrade-it 데몬이 실계좌(``KiwoomBroker``)나 모의(``PaperBro
 주문번호(:attr:`OrderManager.own_orders`, :func:`~.events.normalize_ord_no` 로 정규화)의
 체결만 장부에 반영하고 나머지는 :attr:`OrderManager.foreign_fills` 로 뺀다.
 
+**재시작 복원(옵트인).** ``_open_realized``(분할 청산 누적 손익)·킬스위치 상태·``own_orders``
+는 기본으로 메모리에만 있다 — 재시작 전에 낸 주문의 체결은 ``foreign_fills`` 로 빠지고, 재시작을
+끼운 분할 청산의 승패는 재시작 뒤 조각만으로 갈린다. ``state_path`` 를 주면 매니저가 공개 메서드
+호출마다 세 상태를 그 파일에 원자적으로 저장하고, 생성할 때 같은 날 상태를 되살린다
+(:attr:`OrderManager.restore_report`). 복원은 주문을 내거나 취소하지 않고, 킬을 풀지 않으며,
+파일이 없거나 손상되면 아무것도 되살리지 않는다(:mod:`.oms_state`).
+
 **알려진 한계(후속 과제).**
 
-* ``_open_realized``(분할 청산 누적 손익)·킬스위치 상태·``own_orders`` 는 메모리에만 있다 —
-  데몬을 재시작하면 복원되지 않는다. 재시작 전에 낸 주문의 체결은 ``foreign_fills`` 로
-  빠지고, 재시작을 끼운 분할 청산의 승패 판정은 재시작 뒤 조각만으로 갈린다.
 * 제출이 ``UNKNOWN`` 인데 응답에 주문번호가 없으면(타임아웃) ``own_orders`` 에 넣을 번호가
   없다. 그 주문이 실제로 나가 체결되면 ``foreign_fills`` 로 빠진다 — 호출부는 UNKNOWN 뒤에
   미체결·잔고·``foreign_fills`` 를 보고 사람이 판단한다(재시도 금지).
@@ -52,8 +56,18 @@ from .broker import Broker
 from .events import Fill, OrderStatus, normalize_ord_no
 from .guards import OrderGuard
 from .kiwoom_spec import InvalidOrderBody
+from .oms_state import (
+    KillState,
+    RestoreReport,
+    StateFileError,
+    dumps_snapshot,
+    kill_is_pristine,
+    parse_snapshot,
+    quarantine,
+    write_atomic,
+)
 from .orders import OrderIntent, OrderResult
-from .schemas import FillLogRow, OrderLogLine, OrderLogRow
+from .schemas import FillLogRow, OrderLogLine, OrderLogRow, StateRestoreLogRow
 
 __all__ = [
     "AlreadyRunning",
@@ -61,6 +75,7 @@ __all__ = [
     "ManagedResult",
     "OrderManager",
     "ReconcileReport",
+    "RestoreReport",
 ]
 
 _log = logging.getLogger(__name__)
@@ -74,6 +89,9 @@ def _locked(
 ) -> Callable[Concatenate[OrderManager, _P], _R]:
     """``OrderManager`` 공개 메서드를 매니저 잠금(``_lock``) 안에서 돌린다.
 
+    ``state_path`` 가 있으면 메서드가 끝날 때(예외여도) 같은 잠금 안에서 상태 파일을 저장한다.
+    없으면 저장 호출은 바로 돌아온다(기본 동작 그대로).
+
     Args:
         fn: 감쌀 메서드.
 
@@ -84,7 +102,10 @@ def _locked(
     @functools.wraps(fn)
     def wrapper(self: OrderManager, /, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         with self._lock:
-            return fn(self, *args, **kwargs)
+            try:
+                return fn(self, *args, **kwargs)
+            finally:
+                self._persist_state()
 
     return wrapper
 
@@ -283,15 +304,25 @@ class OrderManager:
       셀 때는 걸린 매도도 :attr:`own_orders` 의 것만 뺀다. 기본 ``False`` 는 계좌의 모든 매도
       잔량을 빼서, 공유 계좌에서 다른 데몬의 매도가 걸려 있으면 내 청산이 "보유 초과"로 막힌다
       (청산은 막지 않는다는 원칙과 충돌 — AUDIT_MASTER H5). 켜기 전에 재시작 때 이전 세션의
-      주문번호를 :attr:`own_orders` 에 되살려야 한다 — 비어 있으면 재시작 전에 걸어 둔 내
-      매도를 예약하지 못해 같은 포지션을 두 번 청산 주문할 수 있다.
+      주문번호를 :attr:`own_orders` 에 되살려야 한다(``state_path``) — 비어 있으면 재시작 전에
+      걸어 둔 내 매도를 예약하지 못해 같은 포지션을 두 번 청산 주문할 수 있다.
     - ``invalid_body_blocked``: 브로커가 POST 전에 :class:`~.kiwoom_spec.InvalidOrderBody`
       (바디가 공식 필드 표와 안 맞음)를 올리면 ``UNKNOWN`` 대신 ``BLOCKED``(사유
       ``invalid_body: …``)로 매기고 일일 횟수를 쓰지 않는다(``count_rejected`` 면 가드 통과 때
       이미 센 1건은 그대로다). 취소도 같은 예외면 ``BLOCKED``. 다른 예외는 지금처럼 ``UNKNOWN``.
       기본 ``False`` 는 지금 동작 — 이 예외도 "나갔는지 모름"으로 보고 센다(AUDIT_MASTER L5).
+    - ``state_path``: 재시작 복원용 상태 파일(JSON, :mod:`.oms_state`). 주면 (1) 생성할 때 파일을
+      읽어 **같은 날**(매니저 시계 날짜) 상태면 :attr:`own_orders`·분할 청산 누적을 되살리고,
+      킬 상태는 빈 킬스위치에만 그대로 넣는다(다른 날 상태면 킬스위치 자신의 날짜 규칙이 다음
+      ``check`` 에서 리셋한다). 기록이 이미 있는 킬스위치에는 같은 날 킬만 덧씌운다 — 복원은
+      킬을 풀지 않는다. 결과는 :attr:`restore_report` 와 ``state_restore`` 로그 행. (2) 공개
+      메서드가 끝날 때마다 바뀐 상태를 원자적으로 저장한다(임시 파일 → ``os.replace``). 파일이
+      없거나 손상되면 아무것도 되살리지 않고 크게 로그를 남기며, 손상 파일은 옆으로 옮겨 둔다.
+      복원·저장 실패는 예외로 올리지 않는다(청산을 막지 않는다). 매니저 하나에 파일 하나 —
+      두 매니저가 같은 파일을 쓰면 서로 덮어쓴다. 기본 ``None`` 이면 파일 I/O 가 없다(지금 동작).
 
-    **스레드.** :meth:`buy`·:meth:`sell`·:meth:`cancel`·:meth:`sync`·:meth:`reconcile` 은
+    **스레드.** :meth:`buy`·:meth:`sell`·:meth:`cancel`·:meth:`sync`·:meth:`reconcile`·
+    :meth:`save_state` 은
     매니저 하나의 재진입 잠금(``threading.RLock``)으로 직렬화된다. 웹소켓 스레드의 ``buy`` 와
     타이머 스레드의 ``sync`` 가 겹쳐도 (1) 제출 응답을 받아 :attr:`own_orders` 에 넣기 전에
     그 체결을 조회해 ``foreign_fills`` 로 흘리거나 (2) 두 ``sync`` 가 같은 누적 체결을 읽어 한
@@ -307,6 +338,7 @@ class OrderManager:
         own_orders: 이 매니저가 낸 주문번호(정규화).
         foreign_fills: 다른 주체의 체결(장부·킬에 반영 안 함).
         unmatched_fills: 장부가 적용하지 못한 체결.
+        restore_report: ``state_path`` 를 줬을 때 생성 시 복원 결과. 안 줬으면 None.
 
     Args:
         broker: 주문을 낼 브로커.
@@ -322,6 +354,7 @@ class OrderManager:
         loss_eps: 손실 판정 임계값(``cum < -loss_eps`` 이면 손실).
         exit_reserve_own_only: 보유를 장부로 셀 때 청산 예약에서 내 매도 잔량만 뺄지.
         invalid_body_blocked: POST 전 ``InvalidOrderBody`` 를 UNKNOWN 대신 BLOCKED 로 매길지.
+        state_path: 재시작 복원용 상태 파일 경로. None 이면 저장·복원하지 않는다.
     """
 
     def __init__(
@@ -340,6 +373,7 @@ class OrderManager:
         loss_eps: float = 0.0,
         exit_reserve_own_only: bool = False,
         invalid_body_blocked: bool = False,
+        state_path: Path | str | None = None,
     ) -> None:
         self.broker = broker
         self.guard = guard
@@ -368,6 +402,14 @@ class OrderManager:
         #: 날짜로는 리셋하지 않는다 — 장중 데몬은 매일 청산하고 끝난다는 전제(오버나잇
         #: 분할 청산이면 전날 조각이 다음 날 승패 판정에 섞인다).
         self._open_realized: dict[str, float] = {}
+        self._state_path = Path(state_path) if state_path is not None else None
+        #: 마지막으로 파일에 쓴 상태 문자열 — 안 바뀌었으면 다시 쓰지 않는다.
+        self._state_saved: str | None = None
+        #: 생성 때 복원 결과(``state_path`` 가 없으면 None).
+        self.restore_report: RestoreReport | None = None
+        if self._state_path is not None:
+            with self._lock:
+                self.restore_report = self._restore_state(self._state_path)
 
     @property
     def _dry_run(self) -> bool:
@@ -619,6 +661,174 @@ class OrderManager:
                 c: (q, broker[c]) for c, q in book.items() if c in broker and broker[c] != q
             },
         )
+
+    # ----- 재시작 복원 ---------------------------------------------------------
+
+    @_locked
+    def save_state(self) -> bool:
+        """지금 상태를 ``state_path`` 에 저장한다(바뀌었을 때만 쓴다).
+
+        공개 메서드는 끝날 때 알아서 저장한다. 매니저 밖에서 킬스위치를 직접 고쳤을 때
+        (``kill.force_stop()``·소비 레포의 ``record_trade``) 바로 남기려면 부른다.
+
+        Returns:
+            파일이 지금 메모리 상태와 같으면 True. ``state_path`` 가 없으면 True(할 일 없음).
+            저장에 실패하면 False(로그만 남기고 예외는 올리지 않는다).
+        """
+        return self._persist_state()
+
+    def _persist_state(self) -> bool:
+        """상태가 바뀌었으면 상태 파일에 원자적으로 쓴다. 어떤 실패도 올리지 않는다.
+
+        Returns:
+            파일이 지금 메모리 상태와 같으면 True, 쓰기에 실패하면 False.
+        """
+        if self._state_path is None:
+            return True
+        try:
+            text = dumps_snapshot(
+                day=self._clock().date(),
+                own_orders=self.own_orders,
+                open_realized=self._open_realized,
+                kill=self.kill,
+            )
+            if text == self._state_saved:
+                return True
+            write_atomic(self._state_path, text)
+        except Exception:
+            # 주문은 이미 나갔다 — 여기서 올리면 호출부가 실패로 읽고 재시도할 수 있다.
+            _log.error("OMS state save failed (%s)", self._state_path, exc_info=True)
+            return False
+        self._state_saved = text
+        return True
+
+    def _restore_state(self, path: Path) -> RestoreReport:
+        """상태 파일을 읽어 되살린다. 주문을 내지 않고, 실패하면 아무것도 바꾸지 않는다.
+
+        같은 날 상태면 :attr:`own_orders`·``_open_realized`` 를 되살린다. 킬 상태는
+        빈 킬스위치(:func:`~.oms_state.kill_is_pristine`)에만 그대로 넣고, 다른 날 상태라도
+        넣는다 — 날짜가 앞으로 갔으면 킬스위치가 다음 ``check`` 에서 스스로 리셋한다. 기록이
+        이미 있는 킬스위치는 건드리지 않되, 같은 날 저장된 킬은 덧씌운다(킬을 풀지 않는다).
+
+        Args:
+            path: 상태 파일 경로.
+
+        Returns:
+            복원 결과. 같은 내용을 ``state_restore`` 로그 행과 표준 로거에도 남긴다.
+        """
+        now = self._clock()
+        today = now.date()
+        if not path.exists():
+            return self._report_restore(
+                RestoreReport("missing", path, None, 0, {}, "none"), now
+            )
+        try:
+            snap = parse_snapshot(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, StateFileError) as e:
+            moved = quarantine(path, now)
+            where = f"; moved to {moved}" if moved is not None else "; could not move it aside"
+            return self._report_restore(
+                RestoreReport(
+                    "corrupt", path, None, 0, {}, "none", f"{type(e).__name__}: {e}{where}"
+                ),
+                now,
+            )
+        # 검증이 끝났다 — 여기부터는 실패할 수 없는 대입뿐이다(반쯤 복원된 상태가 없다).
+        kill_outcome = self._restore_kill(snap.kill)
+        if snap.day == today:
+            self.own_orders |= snap.own_orders
+            self._open_realized.update(snap.open_realized)
+            report = RestoreReport(
+                "restored",
+                path,
+                snap.day,
+                len(snap.own_orders),
+                dict(snap.open_realized),
+                kill_outcome,
+            )
+        else:
+            report = RestoreReport("stale", path, snap.day, 0, {}, kill_outcome)
+        return self._report_restore(report, now)
+
+    def _restore_kill(
+        self, saved: KillState | None
+    ) -> Literal["none", "restored", "escalated", "kept"]:
+        """저장된 킬 상태를 킬스위치에 넣는다. 킬을 풀지 않는다.
+
+        Args:
+            saved: 검증을 마친 킬 상태. None 이면 할 일 없음.
+
+        Returns:
+            처리 결과(:class:`~.oms_state.RestoreReport` 의 ``kill``).
+        """
+        kill = self.kill
+        if kill is None or saved is None:
+            return "none"
+        if kill_is_pristine(kill):
+            # 잃을 기록이 없다 — 저장 상태를 그대로 넣고 날짜 판단은 킬스위치에 맡긴다.
+            kill.day = saved.day
+            kill.realized_krw = saved.realized_krw
+            kill.peak_realized_krw = saved.peak_realized_krw
+            kill.consecutive_losses = saved.consecutive_losses
+            kill.wins = saved.wins
+            kill.losses = saved.losses
+            kill.killed = saved.killed
+            kill.kill_reason = saved.kill_reason
+            return "restored"
+        if saved.killed and not kill.killed and saved.day is not None and saved.day == kill.day:
+            kill.killed = True
+            kill.kill_reason = saved.kill_reason
+            return "escalated"
+        return "kept"
+
+    def _report_restore(self, report: RestoreReport, now: datetime) -> RestoreReport:
+        """복원 결과를 주문 로그와 표준 로거에 남긴다.
+
+        Args:
+            report: 복원 결과.
+            now: 로그 시각.
+
+        Returns:
+            받은 ``report`` 그대로.
+        """
+        row: StateRestoreLogRow = {
+            "ts": now.isoformat(sep=" ", timespec="seconds"),
+            "event": "state_restore",
+            "status": report.status,
+            "state_day": report.state_day.isoformat() if report.state_day else None,
+            "own_orders": report.own_orders,
+            "open_realized": len(report.open_realized),
+            "kill": report.kill,
+        }
+        if report.error:
+            row["error"] = report.error
+        self._log_row(row)
+        if report.status == "corrupt":
+            _log.error(
+                "OMS state file unreadable — restored NOTHING (own_orders empty, kill not "
+                "restored; exits are not blocked): %s: %s",
+                report.path,
+                report.error,
+            )
+        elif report.status == "missing":
+            _log.warning("OMS state file missing — restored nothing: %s", report.path)
+        elif report.status == "stale":
+            _log.warning(
+                "OMS state file is from %s (today %s) — own_orders/partial-exit PnL not restored, "
+                "kill state handed to KillSwitch day rollover (kill=%s)",
+                report.state_day,
+                now.date(),
+                report.kill,
+            )
+        else:
+            _log.info(
+                "OMS state restored from %s: own_orders=%d open_realized=%d kill=%s",
+                report.path,
+                report.own_orders,
+                len(report.open_realized),
+                report.kill,
+            )
+        return report
 
     # ----- 내부 --------------------------------------------------------------
 

@@ -259,6 +259,8 @@ H4~H6 은 1차 감사 뒤 파일별 심층 리뷰(`docs/code_reviews/`)에서 �
 ```
 
 - 후속: `own_orders` 영속화(주문 로그에서 복원)를 코어가 제공하면 기본값을 바꿀 수 있다.
+  → #53 에서 `OrderManager(state_path=...)` 옵트인 복원을 넣었다(`execution/oms_state.py`). 기본값 전환은 소비 레포
+  검증 뒤 따로 정한다.
 - 회귀 테스트: `tests/execution/test_oms_exit_reserve.py`(기본 동작 고정, 옵트인, 브로커 보유 경로).
 
 ### L2 [Low] `count_trials` 가 JSON 이지만 dict 가 아닌 줄에서 `TypeError`
