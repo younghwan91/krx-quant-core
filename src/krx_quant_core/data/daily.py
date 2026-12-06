@@ -6,8 +6,9 @@ swing-it 은 ``daily_bars_adjusted`` 를 매 실행 ``SELECT *`` 로 통째 읽�
 
 - :func:`load_daily_bars` — 범위를 한 번 ``COPY`` 로 받아 :class:`~.store.ColumnStore` 에 둔다.
   수정주가는 swing-it ``price_adjust`` 가 매일(주말 포함) 다시 계산하므로 **지문**
-  ``(count, max(date), sum(close), sum(volume))`` 이 저장 때와 같을 때만 캐시를 쓴다(0.7s 쿼리 vs
-  전체 재로딩).
+  ``(count, max(date), Σclose, Σvolume, Σopen, Σhigh, Σlow, Σtrade_value)``
+  (:func:`_cache_fingerprint`, 가격·거래대금은 ×100 반올림 정수 합)이 저장 때와 같을 때만 캐시를
+  쓴다(0.7s 쿼리 vs 전체 재로딩).
 - :func:`daily_panel` — 긴 프레임을 한 번만 피벗해 :class:`DailyPanel` 로. 배열은 **code × date**
   (``backtest.crosssectional`` 이 받는 방향), DataFrame 으로 꺼낼 때는 ``orient`` 를
   **반드시** 적는다(swing-it 에서 ``.T`` 를 빠뜨린 실제 버그가 있었다).
@@ -48,7 +49,7 @@ from ..market.calendar import TradingCalendar
 from ..market.session import REGULAR_CLOSE
 from ..market.ticks import tick_size_array
 from .db import code_list, connect, fetch_frame, sql_literal
-from .intraday import REGULAR_FIRST_BAR, REGULAR_LAST_BAR, TS_UNIT, _today_kst
+from .intraday import AFTERMARKET_START, REGULAR_FIRST_BAR, REGULAR_LAST_BAR, TS_UNIT, _today_kst
 from .store import ColumnStore
 
 __all__ = [
@@ -74,9 +75,8 @@ DAILY_COLUMNS: tuple[str, ...] = ("open", "high", "low", "close", "volume", "tra
 #: 단위의 원 — 백만원. ADV 10억 원 = ``trade_value`` 1,000. (분봉 ``minute_bars.trade_value`` 는 원
 #: 그대로다.)
 TRADE_VALUE_UNIT = 1_000_000
-#: KRX 애프터마켓(16:00~20:00 연속매매, ETF·ETN 제외) 첫 거래일. 이날부터 키움 일봉·분봉·수급 종가에
-#: 정규장 뒤 체결이 섞였다. 이전 행은 정규장 값 그대로다.
-AFTERMARKET_START = date(2026, 9, 14)
+# AFTERMARKET_START(2026-09-14, KRX 애프터마켓 첫 거래일)는 :mod:`.intraday` 에 정의돼 있다 — 분봉
+# 완결 판정(:attr:`~.intraday.DatasetSpec.complete_after`)도 쓰므로. 여기서 그대로 다시 내보낸다.
 #: :func:`load_daily_bars` ``session="regular"`` 가 덧붙이는 표시 열. ``regular_ok`` =
 #: 고가·저가·종가·거래량·거래대금이 모두 정규장 값, ``close_ok`` = 종가만이라도 정규장 값(수급
 #: 항등식으로 복원한 행 포함).
@@ -106,7 +106,15 @@ _LIMIT_BAND = 0.30
 _EQUITY_TABLES = ("stocks", "delisted_stocks", "kind_delistings")
 #: :func:`_prev_session` 이 수급표·분봉에서 직전 거래일을 찾는 범위(일).
 _PREV_LOOKBACK_DAYS = 40
+#: 거래일 달력 캐시(``calendar``) 스키마 버전.
 _VERSION = 1
+#: 일봉 연도 캐시 스키마 버전. 2 = 지문에 ``open``·``high``·``low``·``trade_value`` 를 더한 판
+#: (:func:`_cache_fingerprint`, 감사 D10). 옛 판(``v1/``)과 디렉터리를 나눠, 옛 코어에 핀한
+#: 소비 레포와 새 코어가 같은 ``$KQC_DATA`` 를 써도 서로의 지문을 "바뀜"으로 보고 번갈아 다시
+#: 받지 않는다.
+_BARS_VERSION = 2
+#: :func:`_cache_fingerprint` 가 :func:`_fingerprint` 네 값 뒤에 더하는 열(×100 반올림 정수 합).
+_FP_EXTRA: tuple[str, ...] = ("open", "high", "low", "trade_value")
 
 
 def _as_day(d: date | datetime | str) -> date:
@@ -169,6 +177,40 @@ def _fingerprint(conn: Any, table: str, lo: date, hi: date) -> list[Any]:
     finally:
         cur.close()
     return [int(n or 0), str(mx) if mx is not None else None, int(s_close or 0), int(s_vol or 0)]
+
+
+def _cache_fingerprint(conn: Any, table: str, lo: date, hi: date) -> list[Any]:
+    """연도 캐시 지문 — :func:`_fingerprint` 네 값 뒤에 :data:`_FP_EXTRA` 열의 정수 합을 붙인다.
+
+    :func:`_fingerprint` 는 ``close``·``volume`` 만 봐서 ``open``·``high``·``low``·``trade_value``
+    만 고친 정정(재수집·단위 정정)을 캐시가 영영 못 봤다(감사 D10). 그 네 열도 ``round(x×100)``
+    정수 합으로 더한다 — 정수라 PG 병렬 집계 순서와 무관하다. 앞 네 값은 :func:`_fingerprint` 와
+    같은 SQL 식이다. :func:`_fingerprint` 자체는 그대로 둔다(swing-it 연구 스크립트가 그 값을 저장해
+    두고 대조한다). 지문 규칙이 바뀌었으므로 캐시 버전도 올렸다(:data:`_BARS_VERSION`).
+
+    Args:
+        conn: DB 연결.
+        table: 일봉 테이블 이름(이 모듈 상수만).
+        lo: 범위 첫날(포함).
+        hi: 범위 끝날(포함).
+
+    Returns:
+        ``[행 수, 마지막 날, Σclose, Σvolume, Σopen, Σhigh, Σlow, Σtrade_value]`` (가격·거래대금은
+        ×100 반올림 정수 합).
+    """
+    extra = ", ".join(f"sum(CAST(round({c} * 100) AS BIGINT))" for c in _FP_EXTRA)
+    sql = (
+        f"SELECT count(*), max(date), sum(CAST(round(close * 100) AS BIGINT)), "
+        f"sum(CAST(volume AS BIGINT)), {extra} FROM {table} "
+        f"WHERE date >= {sql_literal(lo)} AND date <= {sql_literal(hi)}"
+    )
+    cur = conn.cursor()
+    try:
+        cur.execute(sql)
+        n, mx, *sums = cur.fetchone()
+    finally:
+        cur.close()
+    return [int(n or 0), str(mx) if mx is not None else None, *(int(v or 0) for v in sums)]
 
 
 def _fetch(conn: Any, table: str, lo: date, hi: date) -> dict[str, Any]:
@@ -272,7 +314,7 @@ def load_daily_bars(
     if store is False:
         cache = None
     elif store is None or store is True:
-        cache = ColumnStore(table, version=_VERSION)
+        cache = ColumnStore(table, version=_BARS_VERSION)
     else:
         cache = store
     want = ["code_idx", "date", *DAILY_COLUMNS]
@@ -294,7 +336,7 @@ def load_daily_bars(
                 continue
             ylo, yhi = date(y, 1, 1), date(y, 12, 31)
             key = str(y)
-            fp = _fingerprint(c, table, ylo, yhi)
+            fp = _cache_fingerprint(c, table, ylo, yhi)
             meta = cache.meta(key) or {}
             if not (
                 cache.has(key, (*want, "codes")) and meta.get("info", {}).get("fingerprint") == fp
@@ -309,9 +351,8 @@ def load_daily_bars(
                             key, rows, aux={"codes": parts["codes"]}, info={"fingerprint": fp},
                             replace=True, locked=True,
                         )  # fmt: skip
-            parts = cache.read(key, want, mmap=True)
-            parts.update(cache.read(key, ["codes"], mmap=False))
-            out.append(parts)
+            # 한 호출로 — codes 와 code_idx 가 같은 세대에서 와야 종목 라벨이 맞는다(감사 D9).
+            out.append(cache.read(key, want, mmap=True, heap=("codes",)))
         return out
 
     years = _with_conn(conn, run)
