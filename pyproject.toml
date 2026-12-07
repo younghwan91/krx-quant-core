@@ -2,7 +2,7 @@
 name = "krx-quant-core"
 version = "0.9.0"
 description = "한국 주식(KOSPI·KOSDAQ) 퀀트 공통 코어 — 호가단위·가격제한폭·세션, 일자별 거래세 비용모델, 주문 가드, 공시 리스크 분류, 체결 시뮬레이션, Deflated Sharpe·purged CV 검증 통계, 공용 데이터 층(COPY·mmap 캐시)"
-readme = "README.md"
+dynamic = ["readme"]
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 authors = [{ name = "Younghwan Chae", email = "chyohw97@gmail.com" }]
@@ -68,8 +68,36 @@ Changelog = "https://github.com/younghwan91/krx-quant-core/tags"
 "README (English)" = "https://github.com/younghwan91/krx-quant-core/blob/main/README.en.md"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# PyPI 에서는 GitHub 상대 경로·<picture> srcset 이 깨진다 — 절대 URL(raw/blob/tree) 로 바꾼다.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '<picture>\s*<source[^>]*>\s*(<img[^>]*>)\s*</picture>'
+replacement = '\1'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="(docs/[^"]+)"'
+replacement = 'src="https://raw.githubusercontent.com/younghwan91/krx-quant-core/main/\1"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((#[^)]+)\)'
+replacement = '](https://github.com/younghwan91/krx-quant-core\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|mailto:|#)([^)]+/)\)'
+replacement = '](https://github.com/younghwan91/krx-quant-core/tree/main/\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|mailto:|#)([^)]+)\)'
+replacement = '](https://github.com/younghwan91/krx-quant-core/blob/main/\1)'
+
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/krx_quant_core"]

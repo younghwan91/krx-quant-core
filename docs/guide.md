@@ -12,6 +12,7 @@
 - [우위 판정 축 (`backtest` + `stats`)](#우위-판정-축-backtest--stats)
 - [데이터 층 (`data`) — 한 번 읽고, 열 단위로 mmap](#데이터-층-data--한-번-읽고-열-단위로-mmap)
 - [탐색: 스윕과 진화 (`research`)](#탐색-스윕과-진화-research)
+- [설정](#설정)
 - [개발](#개발)
 - [로드맵](#로드맵)
 <!-- /toc -->
@@ -360,16 +361,43 @@ res.best_payload, res.best_value, res.uniq, res.restarts, res.top(5)
 `race` 는 모든 후보가 같은 시드 집합을 돌리는 점을 써서 짝 차이의 SE(√n 으로 준다)로 가른다. `k`·`min_sets`·시드 순서를
 첫 라운드 전에 원장에 적고, 살아남은 후보의 승자의 저주는 봉인 구간에서만 판정해 피한다.
 
+## 설정
+
+라이브러리는 설정 파일 없이 동작합니다. 아래 환경 변수로 경로와 동작을 바꿀 수 있습니다.
+
+| 환경 변수 | 기본값 | 하는 일 |
+|---|---|---|
+| `KR_QUANT_DB` | 없음 | 공용 Postgres DSN입니다. `data` 층과 `runtime.runindex`가 읽습니다. 비어 있으면 `.env`를 위로 올라가며 찾습니다 |
+| `KQC_ENV_FILE` | 없음 | DSN을 찾을 `.env` 파일 경로를 직접 지정합니다 |
+| `KQC_DATA` | `~/.kqc/data` | 열 단위 `.npy` 캐시를 두는 루트입니다 |
+| `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` 결과 캐시 위치입니다 |
+| `KQC_MAX_JOBS` | `14` | `run_sweep` 병렬 작업 수 상한입니다 |
+| `KQC_RUNS_ROOT` | 호출한 레포 루트 | 실행 기록(`<루트>/research/runs/`)을 쓰는 기준 위치입니다 |
+| `KRX_QUANT_CORE_DISABLE_NUMBA` | 꺼짐 | `1`이면 numba가 설치되어 있어도 순수 파이썬 폴백을 씁니다(결과는 같습니다) |
+
+DSN에는 비밀번호가 들어갑니다. 환경 변수나 git에 올리지 않는 `.env`로만 넘겨 주세요.
+
 ## 개발
 
 ```bash
-uv sync --extra dev                      # + --extra fast(numba) --extra opt(optuna) --extra db(psycopg) --extra evo(cmaes)
-uv run pytest -q                         # 1분 안팎
+git clone https://github.com/younghwan91/krx-quant-core.git && cd krx-quant-core
+uv sync --extra dev                  # 필요하면 --extra fast --extra opt --extra db --extra evo --extra portfolio
+uv run pytest -q                     # 약 950개 테스트, 1분 안팎
 uv run ruff check src tests
+uv run kqc --help                    # 실행 기록·OOS 잠금·nightly·pins CLI
 KRX_QUANT_CORE_DISABLE_NUMBA=1 uv run --extra dev --extra fast pytest -q   # numba 있어도 파이썬 폴백 경로로
 ```
 
-CI 는 3.11~3.13 × `[dev,fast]` 와 numba 없는 `[dev]` 를 따로 돈다 — 두 경로가 같은 골든을 통과해야 한다.
+```
+krx-quant-core/
+├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
+├── tests/                # 소스와 같은 서브패키지 구조, numba 경로와 폴백이 같은 골든을 통과
+├── scripts/              # check_release.py(버전 네 곳 대조) · 브랜드 이미지 생성기 · 위험모델 검증
+└── docs/                 # guide.md(상세 가이드) · superpowers/(설계·계획) · diagrams/ · images/
+```
+
+기여 규칙은 [CONTRIBUTING.md](../CONTRIBUTING.md), 코딩 에이전트용 요약은 [AGENTS.md](../AGENTS.md)에 있습니다.
+CI 는 3.11~3.13 × `[dev,fast,portfolio,opt]` 와 numba 없는 `[dev]` 를 따로 돈다 — 두 경로가 같은 골든을 통과해야 한다.
 태그 `v*` 를 푸시하면 `publish.yml` 이 PyPI 로 올린다. 소비 레포는 릴리스·핀 올림 전까지 바뀌지 않는다(`kqc pins` 로 확인).
 
 설계 문서는 `docs/superpowers/specs/`(모듈별 왜 이렇게 만들었나), 구현 기록은 `docs/superpowers/plans/`.

@@ -15,7 +15,6 @@ A shared core where KOSPI/KOSDAQ quant systems align on market rules in one plac
 [![PyPI](https://img.shields.io/pypi/v/krx-quant-core.svg)](https://pypi.org/project/krx-quant-core/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-younghwan--chae-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/younghwan-chae/)
 
 [Quick start](#quick-start) · [Reference Guide](docs/guide.en.md) · [한국어](README.md) · [Issues](https://github.com/younghwan91/krx-quant-core/issues)
 
@@ -36,6 +35,7 @@ A shared core where KOSPI/KOSDAQ quant systems align on market rules in one plac
 
 ```bash
 pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
+# pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@<commit-sha>"  # unreleased main
 ```
 
 ```python
@@ -51,11 +51,6 @@ round_trip_cost(date(2026, 9, 14), Market.KOSDAQ, slippage_one_way=0.0015)  # 0.
 ```
 
 Requires Python 3.11 or later. Required dependencies are only `kiwoom-client` (canonical tick-size table), `numpy`, and `pandas`. Without `[fast]`, the same kernels run in pure Python and produce identical numbers.
-
-```bash
-# If you need unreleased features, pin a commit on main:
-pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@<commit-sha>"
-```
 
 ## Why It Matters
 
@@ -91,43 +86,7 @@ These are the pitfalls that quietly skew Korean backtests and order code. Each o
 | `research/` | `run_sweep` (grid, parallel, cached), `optuna_search`, `evolve` (BIPOP CMAwM, generation protocol, paired racing, sealing) |
 | `runtime/` | Host guard, `start_run` ledger, OOS hard lock, `kqc` CLI (remote execution, `nightly`, `pins`) |
 
-Module dependencies and data flow are mapped in [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
-
-## Configuration
-
-The library needs no config file. These environment variables change paths and behavior.
-
-| Variable | Default | What it does |
-|---|---|---|
-| `KR_QUANT_DB` | none | Shared Postgres DSN, read by the `data` layer and `runtime.runindex`. If unset, `.env` files are searched upward |
-| `KQC_ENV_FILE` | none | Explicit `.env` path to read the DSN from |
-| `KQC_DATA` | `~/.kqc/data` | Root of the columnar `.npy` cache |
-| `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` result cache |
-| `KQC_MAX_JOBS` | `14` | Upper bound on `run_sweep` parallel jobs |
-| `KQC_RUNS_ROOT` | calling repo root | Base for run records (`<root>/research/runs/`) |
-| `KRX_QUANT_CORE_DISABLE_NUMBA` | off | `1` forces the pure-Python fallback even with numba installed (same numbers) |
-
-The DSN contains a password: pass it only via the environment or an untracked `.env`.
-
-## Developing from Source
-
-```bash
-git clone https://github.com/younghwan91/krx-quant-core.git && cd krx-quant-core
-uv sync --extra dev                  # add --extra fast --extra opt --extra db --extra evo --extra portfolio as needed
-uv run pytest -q                     # ~950 tests, about a minute
-uv run ruff check src tests
-uv run kqc --help                    # run ledger, OOS lock, nightly, pins CLI
-```
-
-```
-krx-quant-core/
-├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
-├── tests/                # mirrors the subpackages; numba path and fallback pass the same goldens
-├── scripts/              # check_release.py (version consistency) · brand image generators · risk-model validation
-└── docs/                 # guide.md (reference guide) · superpowers/ (specs, plans) · diagrams/ · images/
-```
-
-Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md); a compact brief for coding agents is in [AGENTS.md](AGENTS.md).
+Module dependencies and data flow are mapped in [ARCHITECTURE.md](ARCHITECTURE.md) (Korean), and environment variables are documented in [Configuration](docs/guide.en.md#configuration).
 
 ## Consumers
 
@@ -148,7 +107,7 @@ Three repositories each maintained their own copies of the same rules, and they 
 - **Inverted fill assumptions**: When given an unknown value, one place treated it as `through` while another in the same repo treated it as `touch`.
 - **Missing lower limits**: There was no lower-limit calculation; symmetric formulas get it wrong.
 
-Four design principles govern the core: **numerical parity** on migration against original code, **no pass/fail judgments** from statistical functions, **explicitly flagging unverified broker fields** (`False` defaults), and **never revoking shared app-key tokens** on disconnect.
+Four design principles govern the core: **numerical parity** on migration against original code, **no pass/fail judgments** from statistical functions, **explicitly flagging unverified broker fields** (`False` defaults), and **never revoking shared app-key tokens** on disconnect ([Design Principles](docs/guide.en.md#design-principles)).
 
 ## Works Well With
 
@@ -163,7 +122,7 @@ Four design principles govern the core: **numerical parity** on migration agains
 
 | Doc | Contents |
 |---|---|
-| [Reference Guide](docs/guide.en.md) | Price limits check, tax schedule, run ledger & OOS lock, live safety rules, LOB fill assumptions, edge evaluation axes, data layer, search & evolution, development |
+| [Reference Guide](docs/guide.en.md) | Price limits check, tax schedule, run ledger & OOS lock, live safety rules, LOB fill assumptions, edge evaluation axes, data layer, search & evolution, configuration & development |
 | [Roadmap](ROADMAP.md) (Korean) | Remaining work by priority (P1–P3), rationale, done criteria and architecture directions |
 | [Architecture](ARCHITECTURE.md) | Directory layout, data flow, module dependency graph, external API/DB/env spec (Korean) |
 | [Static Audit](AUDIT_MASTER.md) | Known defects, performance and operational risks, prioritized patch roadmap (Korean) |
@@ -174,7 +133,7 @@ Four design principles govern the core: **numerical parity** on migration agains
 ## Contributing & Support
 
 - Report bugs, ask questions, or propose features via [GitHub Issues](https://github.com/younghwan91/krx-quant-core/issues).
-- See the [Development section in the Reference Guide](docs/guide.en.md#development) for local setup and test commands.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution rules, or start with [good first issue](https://github.com/younghwan91/krx-quant-core/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Environment variables and local dev commands live in [Configuration](docs/guide.en.md#configuration) and [Development](docs/guide.en.md#development).
 - **Author**: **Younghwan Chae (채영환)** · [GitHub @younghwan91](https://github.com/younghwan91) · [LinkedIn](https://www.linkedin.com/in/younghwan-chae/)
 
 ## License
