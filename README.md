@@ -35,7 +35,7 @@ KOSPI·KOSDAQ 퀀트 시스템이 시장 규칙을 한 군데서 맞추는 공�
 ## Quick start
 
 ```bash
-pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
+pip install krx-quant-core==0.10.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
 ```
 
 ```python

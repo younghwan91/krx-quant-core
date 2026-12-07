@@ -35,7 +35,7 @@ A shared core where KOSPI/KOSDAQ quant systems align on market rules in one plac
 ## Quick start
 
 ```bash
-pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
+pip install krx-quant-core==0.10.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
 ```
 
 ```python
