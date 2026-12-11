@@ -34,7 +34,7 @@ KOSPI·KOSDAQ 퀀트 시스템의 시장 규칙을 한 곳에 모았습니다. �
 ## Quick start
 
 ```bash
-pip install krx-quant-core==0.9.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
+pip install krx-quant-core==0.10.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
 # pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@<커밋 sha>"  # 릴리스 전 main 커밋 고정 설치
 ```
 
