@@ -12,6 +12,7 @@ New here? Start with the [README](../README.en.md).
 - [Edge Evaluation Axes (`backtest` + `stats`)](#edge-evaluation-axes-backtest--stats)
 - [Data Layer (`data`) — Read Once, Columnar `mmap`](#data-layer-data--read-once-columnar-mmap)
 - [Search: Sweeps & Evolution (`research`)](#search-sweeps--evolution-research)
+- [Configuration](#configuration)
 - [Development](#development)
 - [Roadmap](#roadmap)
 <!-- /toc -->
@@ -296,16 +297,43 @@ res.best_payload, res.best_value, res.uniq, res.restarts, res.top(5)
 
 `race` exploits the fact that all candidates run on the same seed set, pruning via paired-difference SE (shrinking as `√n`). `k`, `min_sets`, and seed order are written to the ledger before round 1, and winner's curse among survivors is avoided by evaluating only once on the sealed window.
 
+## Configuration
+
+The library needs no config file. These environment variables change paths and behavior.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `KR_QUANT_DB` | none | Shared Postgres DSN, read by the `data` layer and `runtime.runindex`. If unset, `.env` files are searched upward |
+| `KQC_ENV_FILE` | none | Explicit `.env` path to read the DSN from |
+| `KQC_DATA` | `~/.kqc/data` | Root of the columnar `.npy` cache |
+| `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` result cache |
+| `KQC_MAX_JOBS` | `14` | Upper bound on `run_sweep` parallel jobs |
+| `KQC_RUNS_ROOT` | calling repo root | Base for run records (`<root>/research/runs/`) |
+| `KRX_QUANT_CORE_DISABLE_NUMBA` | off | `1` forces the pure-Python fallback even with numba installed (same numbers) |
+
+The DSN contains a password: pass it only via the environment or an untracked `.env`.
+
 ## Development
 
 ```bash
-uv sync --extra dev                      # + --extra fast(numba) --extra opt(optuna) --extra db(psycopg) --extra evo(cmaes)
-uv run pytest -q                         # ~1 minute
+git clone https://github.com/younghwan91/krx-quant-core.git && cd krx-quant-core
+uv sync --extra dev                  # add --extra fast --extra opt --extra db --extra evo --extra portfolio as needed
+uv run pytest -q                     # ~950 tests, about a minute
 uv run ruff check src tests
+uv run kqc --help                    # run ledger, OOS lock, nightly, pins CLI
 KRX_QUANT_CORE_DISABLE_NUMBA=1 uv run --extra dev --extra fast pytest -q   # Force Python fallback even with numba installed
 ```
 
-CI runs Python 3.11–3.13 × `[dev,fast]` and `[dev]` without Numba separately — both paths must pass the same golden tests.
+```
+krx-quant-core/
+├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
+├── tests/                # mirrors the subpackages; numba path and fallback pass the same goldens
+├── scripts/              # check_release.py (version consistency) · brand image generators · risk-model validation
+└── docs/                 # guide.md (reference guide) · superpowers/ (specs, plans) · diagrams/ · images/
+```
+
+Contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md); a compact brief for coding agents is in [AGENTS.md](../AGENTS.md).
+CI runs Python 3.11–3.13 × `[dev,fast,portfolio,opt]` and `[dev]` without Numba separately — both paths must pass the same golden tests.
 Pushing a `v*` tag triggers `publish.yml` to publish to PyPI. Consumer repos do not change until they bump their pin (checked via `kqc pins`).
 
 Design specs live in `docs/superpowers/specs/` (rationale per module), and implementation plans in `docs/superpowers/plans/`.

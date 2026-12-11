@@ -7,15 +7,14 @@
 
 # krx-quant-core
 
-**한국 주식 호가단위·상·하한가·거래세를 거래일 기준으로 정확히 계산합니다.**
+**한국 주식 호가단위·상·하한가·거래세를 거래일 기준으로 정확히 계산하는 퀀트 코어**
 
-KOSPI·KOSDAQ 퀀트 시스템이 시장 규칙을 한 군데서 맞추는 공통 코어입니다. 상·하한가는 대칭이 아니고, 거래세는 시행일마다 다르며, 표본 외 구간은 한 번만 엽니다. 전략 코드는 포함하지 않습니다.
+KOSPI·KOSDAQ 퀀트 시스템의 시장 규칙을 한 곳에 모았습니다. 상·하한가는 대칭이 아니고, 거래세는 시행일마다 다르며, 표본 외 구간은 한 번만 엽니다. 전략 코드는 포함하지 않습니다.
 
 [![CI](https://github.com/younghwan91/krx-quant-core/actions/workflows/ci.yml/badge.svg)](https://github.com/younghwan91/krx-quant-core/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/krx-quant-core.svg)](https://pypi.org/project/krx-quant-core/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-younghwan--chae-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/younghwan-chae/)
 
 [Quick start](#quick-start) · [상세 가이드](docs/guide.md) · [English](README.en.md) · [Issues](https://github.com/younghwan91/krx-quant-core/issues)
 
@@ -36,6 +35,7 @@ KOSPI·KOSDAQ 퀀트 시스템이 시장 규칙을 한 군데서 맞추는 공�
 
 ```bash
 pip install krx-quant-core==0.10.0            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
+# pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@<커밋 sha>"  # 릴리스 전 main 커밋 고정 설치
 ```
 
 ```python
@@ -51,11 +51,6 @@ round_trip_cost(date(2026, 9, 14), Market.KOSDAQ, slippage_one_way=0.0015)  # 0.
 ```
 
 Python 3.11 이상이 필요합니다. 필수 의존성은 `kiwoom-client`(호가단위 표 정본), `numpy`, `pandas`뿐입니다. `[fast]`가 없어도 같은 커널을 파이썬으로 돌려 같은 숫자를 냅니다.
-
-```bash
-# 릴리스 전 기능이 필요하면 main의 커밋에 고정해 설치합니다:
-pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@<커밋 sha>"
-```
 
 ## 왜 필요한가
 
@@ -91,43 +86,7 @@ pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@
 | `research/` | `run_sweep`(격자·병렬·캐시), `optuna_search`, `evolve`(BIPOP CMAwM·세대 프로토콜·짝 레이싱·봉인) |
 | `runtime/` | 호스트 가드, 실행 기록 `start_run`, OOS 하드 잠금, `kqc` CLI(원격 실행·`nightly`·`pins`) |
 
-모듈 간 의존 관계와 데이터 흐름은 [ARCHITECTURE.md](ARCHITECTURE.md)에 정리했습니다.
-
-## 설정
-
-라이브러리는 설정 파일 없이 동작합니다. 아래 환경 변수로 경로와 동작을 바꿀 수 있습니다.
-
-| 환경 변수 | 기본값 | 하는 일 |
-|---|---|---|
-| `KR_QUANT_DB` | 없음 | 공용 Postgres DSN입니다. `data` 층과 `runtime.runindex`가 읽습니다. 비어 있으면 `.env`를 위로 올라가며 찾습니다 |
-| `KQC_ENV_FILE` | 없음 | DSN을 찾을 `.env` 파일 경로를 직접 지정합니다 |
-| `KQC_DATA` | `~/.kqc/data` | 열 단위 `.npy` 캐시를 두는 루트입니다 |
-| `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` 결과 캐시 위치입니다 |
-| `KQC_MAX_JOBS` | `14` | `run_sweep` 병렬 작업 수 상한입니다 |
-| `KQC_RUNS_ROOT` | 호출한 레포 루트 | 실행 기록(`<루트>/research/runs/`)을 쓰는 기준 위치입니다 |
-| `KRX_QUANT_CORE_DISABLE_NUMBA` | 꺼짐 | `1`이면 numba가 설치되어 있어도 순수 파이썬 폴백을 씁니다(결과는 같습니다) |
-
-DSN에는 비밀번호가 들어갑니다. 환경 변수나 git에 올리지 않는 `.env`로만 넘겨 주세요.
-
-## 소스에서 개발하기
-
-```bash
-git clone https://github.com/younghwan91/krx-quant-core.git && cd krx-quant-core
-uv sync --extra dev                  # 필요하면 --extra fast --extra opt --extra db --extra evo --extra portfolio
-uv run pytest -q                     # 약 950개 테스트, 1분 안팎
-uv run ruff check src tests
-uv run kqc --help                    # 실행 기록·OOS 잠금·nightly·pins CLI
-```
-
-```
-krx-quant-core/
-├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
-├── tests/                # 소스와 같은 서브패키지 구조, numba 경로와 폴백이 같은 골든을 통과
-├── scripts/              # check_release.py(버전 네 곳 대조) · 브랜드 이미지 생성기 · 위험모델 검증
-└── docs/                 # guide.md(상세 가이드) · superpowers/(설계·계획) · diagrams/ · images/
-```
-
-기여 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md), 코딩 에이전트용 요약은 [AGENTS.md](AGENTS.md)에 있습니다.
+모듈 간 의존 관계와 데이터 흐름은 [ARCHITECTURE.md](ARCHITECTURE.md)에, 환경 변수 설정은 [가이드의 설정 절](docs/guide.md#설정)에 정리했습니다.
 
 ## 소비 레포
 
@@ -148,7 +107,7 @@ krx-quant-core/
 - **반대 체결 판정**: 같은 레포 안에서도 알 수 없는 값을 받으면 한 곳은 `through`, 다른 곳은 `touch`로 반대로 읽었습니다.
 - **누락된 하한가**: 하한가 계산이 없었고, 대칭식으로 짜면 실제 가격과 어긋납니다.
 
-핵심 원칙은 네 가지입니다. 포트는 원본과 **수치 동일성**을 대조했고, 통계 함수는 **수치만 반환**(판정 금지)하며, 미검증 브로커 필드는 **`False` 플래그로 명시**하고, 공유 앱키의 **토큰 폐기를 금지**합니다.
+핵심 원칙은 네 가지입니다. 포트는 원본과 **수치 동일성**을 대조했고, 통계 함수는 **수치만 반환**(판정 금지)하며, 미검증 브로커 필드는 **`False` 플래그로 명시**하고, 공유 앱키의 **토큰 폐기를 금지**합니다([설계 원칙](docs/guide.md#설계-원칙)).
 
 ## 같이 쓰면 좋은 것
 
@@ -163,7 +122,7 @@ krx-quant-core/
 
 | 문서 | 내용 |
 |---|---|
-| [상세 가이드](docs/guide.md) | 가격제한폭 실측, 거래세 표, 실행 원장·OOS 잠금, 실매매 안전 규칙, LOB 체결 가정, 우위 판정, 데이터 층, 스윕·진화, 개발 |
+| [상세 가이드](docs/guide.md) | 가격제한폭 실측, 거래세 표, 실행 원장·OOS 잠금, 실매매 안전 규칙, LOB 체결 가정, 우위 판정, 데이터 층, 스윕·진화, 설정·개발 |
 | [로드맵](ROADMAP.md) | 남은 작업의 우선순위(P1~P3)·근거·완료 기준과 아키텍처 확장 방향 |
 | [아키텍처](ARCHITECTURE.md) | 디렉토리 구조, 데이터 흐름, 모듈 의존 그래프, 외부 API·DB·환경 변수 명세 |
 | [정적 감사 보고서](AUDIT_MASTER.md) | 알려진 결함·성능·운영 위험과 우선순위별 패치 로드맵 |
@@ -174,7 +133,7 @@ krx-quant-core/
 ## 기여 및 지원
 
 - 버그 제보, 질문, 기능 제안은 [GitHub Issues](https://github.com/younghwan91/krx-quant-core/issues)에 남겨 주세요.
-- 개발 환경·테스트·커밋 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md), 처음이라면 [good first issue](https://github.com/younghwan91/krx-quant-core/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)부터 보세요. 명령 상세는 [가이드의 개발 절](docs/guide.md#개발)에 있습니다.
+- 개발 환경·테스트·커밋 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md), 처음이라면 [good first issue](https://github.com/younghwan91/krx-quant-core/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)부터 보세요. 환경 변수와 개발 명령 상세는 가이드의 [설정](docs/guide.md#설정)·[개발](docs/guide.md#개발) 절에 있습니다.
 - **만든 사람**: **채영환 (Younghwan Chae)** · [GitHub @younghwan91](https://github.com/younghwan91) · [LinkedIn](https://www.linkedin.com/in/younghwan-chae/)
 
 ## 라이선스
