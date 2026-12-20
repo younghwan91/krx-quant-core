@@ -33,10 +33,10 @@ classifiers = [
 dependencies = [
     # 호가단위 표의 정본은 kiwoom-client 에 있다 — 여기서 다시 정의하지 않는다.
     # 상한: market/ticks·backtest/lob/ticks 가 kiwoom_client.tick_size 의 비공개 _TICK_BANDS·_TOP_TICK 을
-    # 읽는다. 상류가 이 이름을 바꾸면 소비자마다 import krx_quant_core.market 이 깨진다. 0.5.0(PyPI 최신,
-    # 2026-11-21)까지 두 이름이 그대로임을 확인했다 — 그래서 <0.6. kiwoom-client 0.6 이 나오면 확인 뒤
+    # 읽는다. 상류가 이 이름을 바꾸면 소비자마다 import krx_quant_core.market 이 깨진다. 0.7.1(PyPI 최신,
+    # 2026-12-20)까지 두 이름이 그대로임을 확인했다 — 그래서 <0.8. kiwoom-client 0.8 이 나오면 확인 뒤
     # 상한을 올려 코어를 릴리스한다. 근본 해결(공개 TICK_BANDS)은 ROADMAP R12.
-    "kiwoom-client>=0.4.0,<0.6",
+    "kiwoom-client>=0.4.0,<0.8",
     "numpy>=1.24",
     "pandas>=2.0",
 ]
