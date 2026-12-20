@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 # 워크플로 토큰은 읽기만 — 이 CI 는 아무것도 쓰지 않는다.
 permissions:
