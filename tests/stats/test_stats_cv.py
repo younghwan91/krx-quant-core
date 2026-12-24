@@ -343,3 +343,10 @@ def test_purge_drops_trades_that_are_still_open():
     entries = np.array(["2019-12-20", "2019-12-20", "2019-06-01"])
     exits = np.array(["2020-01-10", "NaT", "2019-06-10"], dtype="datetime64[D]")
     assert purge_embargo(entries, fold, exit_dates=exits).train.tolist() == [False, False, True]
+
+
+def test_purge_drops_exit_on_the_first_test_day():
+    fold = Fold("2024-01-01", "2024-07-01", "2024-07-01", "2025-01-01")
+    entries = np.array(["2024-06-27", "2024-06-27"])
+    got = purge_embargo(entries, fold, exit_dates=["2024-06-28", "2024-07-01"])
+    assert got.train.tolist() == [True, False]
