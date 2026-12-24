@@ -28,6 +28,7 @@ import sys
 import time
 import traceback
 import uuid
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -36,7 +37,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from krx_quant_core.market.session import now_kst
-from krx_quant_core.stats.trials import config_fingerprint, count_trials, record_trial
+from krx_quant_core.stats.trials import append_text, config_fingerprint, count_trials, record_trial
 
 from . import oos, runindex
 from .gitstate import git_dirty, git_head, label_dir, resolve_trials_dir
@@ -116,7 +117,10 @@ def _versions() -> dict[str, str]:
 
 
 def _jsonable(obj: Any) -> Any:
-    """JSON 왕복으로 기록에 쓸 모양을 만든다(못 쓰는 값은 ``str``).
+    """JSON 왕복으로 기록에 쓸 모양을 만든다(못 쓰는 값·키는 ``str``).
+
+    ``default=str`` 은 dict 키에는 안 먹는다 — ``{np.int64(5): …}`` 결과 하나가 종료 행을 통째로
+    잃게 하고 본문의 진짜 예외까지 가리므로, 그때만 키를 문자열로 바꾼다.
 
     Args:
         obj: 기록할 값.
@@ -124,7 +128,20 @@ def _jsonable(obj: Any) -> Any:
     Returns:
         JSON 기본형으로만 된 값.
     """
-    return json.loads(json.dumps(obj, default=str, ensure_ascii=False))
+    try:
+        text = json.dumps(obj, default=str, ensure_ascii=False)
+    except TypeError:
+        text = json.dumps(_str_keys(obj), default=str, ensure_ascii=False)
+    return json.loads(text)
+
+
+def _str_keys(obj: Any) -> Any:
+    """dict 키를 재귀로 ``str`` 로 바꾼다(값은 그대로)."""
+    if isinstance(obj, dict):
+        return {str(k): _str_keys(v) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [_str_keys(v) for v in obj]
+    return obj
 
 
 def _append(path: Path, row: RunStartRow | RunEndRow) -> None:
@@ -135,8 +152,7 @@ def _append(path: Path, row: RunStartRow | RunEndRow) -> None:
         row: 기록할 행.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
+    append_text(path, json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
     runindex.upsert(cast("dict[str, Any]", row))  # TypedDict 행을 색인의 일반 dict 인자로
 
 
@@ -163,7 +179,7 @@ def start_run(
         label: 실행 label.
         config: 이 실행의 config(원장 지문에 쓴다).
         repo_root: 레포 루트.
-        data: 읽을 데이터 구간(주면 OOS 잠금을 검사한다).
+        data: 읽을 데이터 구간(주면 OOS 잠금을 검사한다 — 없으면 검사할 구간을 몰라 건너뛴다).
         seed: 기록에 남길 시드.
         final: 사전등록된 최종 평가인지.
         allow_dirty: 작업 트리가 더러워도 실행을 허용할지.
@@ -174,6 +190,10 @@ def start_run(
 
     Raises:
         RunRefused: simnode 가 아니거나, git 을 못 읽거나, 커밋 안 된 변경이 있을 때.
+        TypeError: ``config`` 를 지문으로 만들 수 없을 때(OOS 를 소진하기 전에 멈춘다).
+
+    Warns:
+        OOSUndefinedWarning: ``final=True`` 인데 ``data`` 가 없어 OOS 잠금을 검사하지 못할 때.
     """
     repo_root = Path(repo_root)
     d = label_dir(repo_root, label)
@@ -192,6 +212,16 @@ def start_run(
             "(results must map to a git sha), or pass allow_dirty=True for exploration"
         )
     run_id = uuid.uuid4().hex[:12]
+    # FINAL.lock 을 쓰기 **전에** 지문을 낸다 — 못 쓰는 config(예: np.int64 키)가 잠금 뒤에
+    # 터지면 본문은 돌지도 않았는데 OOS 만 소진된다.
+    config_fingerprint(config)
+    if data is None and final:
+        warnings.warn(
+            f"{label}: final=True without data — the OOS lock is not checked and nothing stops "
+            "a second final run. Pass data=DataSpec(start, end).",
+            oos.OOSUndefinedWarning,
+            stacklevel=3,
+        )
     if data is not None:
         oos.check(label, data.start, data.end, repo_root=repo_root, final=final, run_id=run_id)
 

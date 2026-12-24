@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 
+import numpy as np
 import pytest
 
 from krx_quant_core.runtime import oos, runindex, runs
@@ -160,3 +161,66 @@ def test_trials_dir_keeps_existing_ledger(repo):
     assert run.n_trials == 2
     assert not (label_dir(repo, "a") / "TRIALS.jsonl").exists()
     assert _rows(repo, "a")[0]["n_trials"] == 2
+
+
+# ----- 잠금 소진·끝줄 유실 ---------------------------------------------------------
+
+
+def _ready_for_final(repo):
+    oos.define_oos("a", "2026-09-08", "2026-09-10", repo_root=repo)
+    doc = repo / "prereg.md"
+    doc.write_text("rules", encoding="utf-8")
+    oos.lock_prereg("a", doc, repo_root=repo)
+    return runs.DataSpec("2026-09-08", "2026-09-10")
+
+
+def test_unfingerprintable_config_does_not_consume_final_lock(repo):
+    data = _ready_for_final(repo)
+    with pytest.raises(TypeError):
+        with runs.start_run(
+            "a", {"w": {np.int64(5): 1}}, repo_root=repo, data=data, final=True
+        ):
+            pass
+    assert not (label_dir(repo, "a") / "FINAL.lock").exists()
+    with runs.start_run("a", CFG, repo_root=repo, data=data, final=True):
+        pass
+
+
+def test_final_without_data_warns_that_nothing_is_locked(repo):
+    with pytest.warns(oos.OOSUndefinedWarning, match="without data") as rec:
+        with runs.start_run("a", CFG, repo_root=repo, final=True):
+            pass
+    assert rec[0].filename == __file__
+
+
+def test_reversed_data_span_is_refused(repo):
+    _ready_for_final(repo)
+    with pytest.raises(ValueError, match="after end"):
+        with runs.start_run(
+            "a", CFG, repo_root=repo, data=runs.DataSpec("2026-12-31", "2026-01-01")
+        ):
+            pass
+
+
+def test_result_with_non_json_keys_still_writes_end_row(repo):
+    with runs.start_run("a", CFG, repo_root=repo) as run:
+        run.log_result({"by_hold": {np.int64(5): 1.0}})
+    end = _rows(repo, "a")[-1]
+    assert end["status"] == "ok" and end["result"] == {"by_hold": {"5": 1.0}}
+    with pytest.raises(ConnectionError):  # 본문의 진짜 예외가 가려지지 않는다
+        with runs.start_run("a", CFG, repo_root=repo) as run:
+            run.log_result({(1, 2): 1.0})
+            raise ConnectionError("db")
+    assert _rows(repo, "a")[-1]["status"] == "failed"
+
+
+def test_append_after_torn_line_keeps_the_new_row(repo):
+    with runs.start_run("a", CFG, repo_root=repo):
+        pass
+    path = label_dir(repo, "a") / "RUNS.jsonl"
+    path.write_bytes(path.read_bytes()[:-10])  # 종료 행을 쓰다가 끊겼다
+    with runs.start_run("a", CFG, repo_root=repo) as run:
+        pass
+    assert {r["run_id"]: r["status"] for r in runs.read_runs("a", repo_root=repo)}[
+        run.run_id
+    ] == "ok"

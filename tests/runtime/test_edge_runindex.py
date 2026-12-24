@@ -6,6 +6,7 @@ import json
 import sys
 from datetime import date
 
+import numpy as np
 import pytest
 
 from krx_quant_core.runtime import runindex
@@ -192,3 +193,11 @@ def test_sync_honours_runs_root_env(tmp_path, monkeypatch):
     conn = _Conn()
     monkeypatch.setattr(runindex, "_connect", lambda: conn)
     assert runindex.sync(tmp_path / "repo-without-runs") == 1
+
+
+def test_params_turn_nan_into_null_because_jsonb_rejects_it():
+    row = {"event": "end", "run_id": "r", "result": {"sharpe": float("nan"), "x": [1.5, -np.inf]}}
+    p = runindex._params(row)
+    assert json.loads(p["result"], parse_constant=pytest.fail) == {"sharpe": None, "x": [1.5, None]}
+    assert json.loads(p["row"], parse_constant=pytest.fail)["result"]["sharpe"] is None
+    assert np.isnan(row["result"]["sharpe"])  # 원본 행은 그대로

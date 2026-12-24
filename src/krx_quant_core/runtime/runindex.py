@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,10 @@ ON CONFLICT (run_id) DO UPDATE SET status = EXCLUDED.status, ended_at = EXCLUDED
 """
 
 
+class IndexUnavailable(RuntimeError):
+    """색인 DB 에 붙을 수 없다(DSN 이 없거나 psycopg 가 없다)."""
+
+
 def _params(row: dict[str, Any]) -> dict[str, Any]:
     """실행 기록 행을 upsert SQL 파라미터로 바꾼다.
 
@@ -63,9 +68,23 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
     """
     p = {k: row.get(k) for k in ("run_id", "label", "repo", "git_sha", "host", "fingerprint",
                                  "ts", "status")}  # fmt: skip
-    p["result"] = json.dumps(row.get("result"), ensure_ascii=False, default=str)
-    p["row"] = json.dumps(row, ensure_ascii=False, default=str)
+    p["result"] = json.dumps(_finite(row.get("result")), ensure_ascii=False, default=str)
+    p["row"] = json.dumps(_finite(row), ensure_ascii=False, default=str)
     return p
+
+
+def _finite(obj: Any) -> Any:
+    """NaN·inf 를 ``None`` 으로 바꾼다 — jsonb 는 ``NaN`` 토큰을 거부해 sync 전체가 되돌려진다.
+
+    정본인 JSONL 은 그대로 두고 색인에만 적용한다.
+    """
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [_finite(v) for v in obj]
+    return obj
 
 
 def _connect() -> Any:
@@ -145,7 +164,7 @@ def sync(repo_root: Path | str) -> int:
         반영한 행 수.
 
     Raises:
-        RuntimeError: ``KR_QUANT_DB`` 가 없거나 psycopg 가 없을 때.
+        IndexUnavailable: ``KR_QUANT_DB`` 가 없거나 psycopg 가 없을 때.
     """
     from .gitstate import runs_root
 
@@ -158,7 +177,7 @@ def sync(repo_root: Path | str) -> int:
                 continue
     conn = _connect()
     if conn is None:
-        raise RuntimeError(
+        raise IndexUnavailable(
             f"{config.DSN_ENV} unset or psycopg missing — install krx-quant-core[db]"
         )
     with conn:

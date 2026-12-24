@@ -122,9 +122,27 @@ def record_trials(
         lines.append(json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) + "\n")
     if lines:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.writelines(lines)
+        append_text(path, "".join(lines))
     return fps
+
+
+def append_text(path: Path, text: str) -> None:
+    """JSONL 에 덧붙인다. 앞 쓰기가 개행 없이 끊겼으면 개행부터 넣는다.
+
+    그대로 이어 쓰면 온전한 새 행까지 깨진 줄에 붙어 읽을 때 함께 버려진다 — 시행 원장이면
+    DSR 의 N 이 줄어든다.
+
+    Args:
+        path: 덧붙일 파일.
+        text: 개행으로 끝나는 내용.
+    """
+    with path.open("a+b") as fh:
+        size = fh.seek(0, 2)
+        if size:
+            fh.seek(size - 1)
+            if fh.read(1) != b"\n":
+                text = "\n" + text
+        fh.write(text.encode("utf-8"))
 
 
 def _fingerprints(path: Path) -> set[str]:

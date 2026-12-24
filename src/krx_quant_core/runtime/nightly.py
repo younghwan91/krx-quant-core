@@ -119,7 +119,8 @@ class JobResult:
 def load_jobs(repo_root: Path | str) -> list[Job]:
     """``<repo_root>/research/nightly.toml`` 을 읽는다. 파일이 없으면 빈 리스트.
 
-    ``name``·``cmd`` 가 빠진 job 은 몇 번째(0부터)인지 담아 ``ValueError``.
+    ``name``·``cmd`` 가 빠졌거나 모양이 틀린 job 은 몇 번째(0부터)인지 담아 ``ValueError`` —
+    밤에 그 job 차례가 와서야 터지면 뒤의 job 이 못 돈다.
 
     Args:
         repo_root: 소비 레포 루트.
@@ -128,7 +129,8 @@ def load_jobs(repo_root: Path | str) -> list[Job]:
         선언 순서의 :class:`Job` 목록.
 
     Raises:
-        ValueError: job 에 ``name`` 또는 ``cmd`` 가 없을 때.
+        ValueError: job 에 ``name``·``cmd`` 가 없거나, ``name`` 이 로그 파일 이름으로 못 쓰는
+            문자열이거나, ``cmd`` 가 문자열 배열이 아닐 때.
     """
     path = Path(repo_root) / "research" / "nightly.toml"
     if not path.is_file():
@@ -141,6 +143,11 @@ def load_jobs(repo_root: Path | str) -> list[Job]:
             if key not in raw:
                 # KeyError('name') 로는 toml 의 몇 번째 job 이 틀렸는지 모른다.
                 raise ValueError(f"{path}: job[{i}] 에 {key!r} 가 없다")
+        name, cmd = raw["name"], raw["cmd"]
+        if not isinstance(name, str) or not name or "/" in name or "\0" in name:
+            raise ValueError(f"{path}: job[{i}] name 은 '/' 없는 문자열이어야 한다: {name!r}")
+        if not isinstance(cmd, list) or not all(isinstance(c, str) for c in cmd):
+            raise ValueError(f"{path}: job[{i}] cmd 는 문자열 배열이어야 한다: {cmd!r}")
         jobs.append(
             Job(
                 name=raw["name"],
@@ -185,6 +192,19 @@ def resolve_executable(name: str, path: str | None = None) -> str | None:
     return shutil.which(name, path=augmented_path() if path is None else path)
 
 
+def _kill_group(proc: subprocess.Popen[bytes]) -> None:
+    """job 의 프로세스 그룹을 죽이고 거둔다.
+
+    Args:
+        proc: ``start_new_session=True`` 로 띄운 프로세스.
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # 판정과 실제 종료 사이에 이미 죽었을 수 있다
+    proc.wait()
+
+
 def _run_one(job: Job, *, repo_root: Path, log_path: Path) -> JobResult:
     """job 하나를 별도 프로세스 그룹으로 돌린다(타임아웃이면 그룹째 죽인다).
 
@@ -226,11 +246,11 @@ def _run_one(job: Job, *, repo_root: Path, log_path: Path) -> JobResult:
             proc.wait(timeout=job.timeout_min * 60)
         except subprocess.TimeoutExpired:
             timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass  # 타임아웃 판정과 실제 종료 사이에 이미 죽었을 수 있다
-            proc.wait()
+            _kill_group(proc)
+        except BaseException:
+            # Ctrl-C·SIGTERM(kqc 가 예외로 바꾼다) — 별도 세션이라 두면 고아로 계속 돈다.
+            _kill_group(proc)
+            raise
     secs = time.monotonic() - start
     return JobResult(name=job.name, rc=proc.returncode, secs=secs, timed_out=timed_out)
 
@@ -249,7 +269,8 @@ def run_nightly(
         repo_root: 소비 레포 루트.
         only: 이 이름의 job 만 돌린다(``None`` 이면 전부). 그날 요약의 다른 job 행은 남기고
             이 job 의 행만 바꾼다.
-        dry_run: 실행하지 않고 ``skipped="dry-run"`` 으로 적는다.
+        dry_run: 실행하지 않고 ``skipped="dry-run"`` 결과만 돌려준다. 요약 파일은 건드리지
+            않는다 — 덮으면 그날 실제 실패가 ``status`` 에서 사라진다.
         out_root: 로그·요약 루트(``None`` 이면 ``~/.kqc/nightly``).
         today: 기준 날짜(``None`` 이면 KST 오늘).
 
@@ -281,12 +302,27 @@ def run_nightly(
 
     is_weekend = day.weekday() >= 5  # 5=토, 6=일
 
+    summary_path = date_dir / f"{repo_name}.json"
+
+    def save() -> None:
+        """지금까지의 결과를 요약에 쓴다. job 마다 써야 도중에 죽어도 앞 결과가 남는다."""
+        if dry_run:
+            return
+        rows = [asdict(r) for r in results]
+        if only is not None:
+            # --only 는 job 하나만 돈다 — 그날 다른 job 의 행을 지우면 안 된다(AUDIT L7).
+            rows = _merge_summary(summary_path, rows)
+        _write_atomic(summary_path, json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
+
     results: list[JobResult] = []
+    if not jobs:
+        save()
     for job in jobs:
         if job.weekdays_only and is_weekend:
             results.append(
                 JobResult(name=job.name, rc=None, secs=0.0, timed_out=False, skipped="weekend")
             )
+            save()
             continue
         if dry_run:
             results.append(
@@ -295,13 +331,7 @@ def run_nightly(
             continue
         log_path = date_dir / f"{repo_name}-{job.name}.log"
         results.append(_run_one(job, repo_root=repo_root, log_path=log_path))
-
-    summary_path = date_dir / f"{repo_name}.json"
-    rows = [asdict(r) for r in results]
-    if only is not None:
-        # --only 는 job 하나만 돈다 — 그날 다른 job 의 행을 지우면 안 된다(AUDIT L7).
-        rows = _merge_summary(summary_path, rows)
-    _write_atomic(summary_path, json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
+        save()
     return results
 
 

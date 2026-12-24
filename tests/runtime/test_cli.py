@@ -231,3 +231,15 @@ def test_nightly_output_lines_carry_the_run_date(tmp_path, monkeypatch, capsys):
     assert cap.err.startswith("2026-11-09  kqc nightly: myrepo FAILED bad(rc=1)")
     # 요약 JSON 도 같은 날짜 디렉터리에 남는다(출력 날짜와 어긋나지 않게).
     assert (tmp_path / ".kqc" / "nightly" / "2026-11-09" / "myrepo.json").is_file()
+
+
+def test_pins_with_mistyped_repo_is_an_error(tmp_path, capsys):
+    (tmp_path / "swing-it").mkdir()
+    assert cli.main(["pins", "--root", str(tmp_path), "swing-it", "swing-ti"]) == 2
+    assert "swing-ti" in capsys.readouterr().err
+
+
+def test_runs_sync_without_db_is_a_message_not_a_traceback(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("KR_QUANT_DB", raising=False)
+    assert cli.main(["runs", "sync", str(tmp_path)]) == 2
+    assert "KR_QUANT_DB" in capsys.readouterr().err
