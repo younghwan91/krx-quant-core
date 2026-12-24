@@ -91,7 +91,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -113,6 +113,9 @@ _log = logging.getLogger(__name__)
 
 #: ``ka10076`` 체결 목록 키. **미검증**(브리프 지시값) — 모듈 docstring 참고.
 FILLED_ROWS_KEY = "cntr"
+
+#: 목록 조회 한 번에 이어 읽을 최대 페이지 수. 넘으면 예외(잘린 목록을 쓰지 않는다).
+_MAX_PAGES = 50
 
 #: ``ka10076`` 조회 바디. **미검증** — 모듈 docstring 참고.
 _FILLED_QUERY_BODY: dict[str, str] = {
@@ -282,7 +285,10 @@ class KiwoomBroker:
             ``submitted=True`` 인 결과(``return_code`` 는 살릴 수 있을 때만).
         """
         code = getattr(exc, "code", None)
-        if code is None:
+        response = getattr(exc, "response", None)
+        # 서버 응답이 딸려 온 코드만 믿는다. kiwoom-client 는 HTTP 200 본문이 JSON 객체가 아니면
+        # 응답 없이 code=-1 을 던진다 — 주문은 나갔을 수 있어 "거부"로 읽으면 안 된다(UNKNOWN).
+        if code is None or not isinstance(response, dict):
             return OrderResult(
                 intent=intent,
                 dry_run=False,
@@ -295,12 +301,10 @@ class KiwoomBroker:
             return_code: int | None = int(code)
         except (TypeError, ValueError):
             return_code = None
-        response = getattr(exc, "response", None)
         ord_no = fallback_ord_no
-        if isinstance(response, dict):
-            raw_ord_no = response.get("ord_no")
-            if raw_ord_no not in (None, ""):
-                ord_no = str(raw_ord_no).strip()
+        raw_ord_no = response.get("ord_no")
+        if raw_ord_no not in (None, ""):
+            ord_no = str(raw_ord_no).strip()
         message = getattr(exc, "message", None)
         return_msg = str(message) if message not in (None, "") else f"{type(exc).__name__}: {exc}"
         return OrderResult(
@@ -328,10 +332,12 @@ class KiwoomBroker:
         Returns:
             ``submitted=True`` 인 결과. 파싱 실패면 ``return_code=None``.
         """
+        ord_no = fallback_ord_no
         try:
-            rc = resp.get("return_code")
             raw_ord_no = resp.get("ord_no")
-            ord_no = str(raw_ord_no).strip() if raw_ord_no not in (None, "") else fallback_ord_no
+            if raw_ord_no not in (None, ""):
+                ord_no = str(raw_ord_no).strip()
+            rc = resp.get("return_code")
             return_code = int(rc) if rc is not None else None
             return_msg = str(resp.get("return_msg") or "")
         except (AttributeError, TypeError, ValueError):
@@ -339,7 +345,7 @@ class KiwoomBroker:
                 intent=intent,
                 dry_run=False,
                 submitted=True,
-                ord_no=fallback_ord_no,
+                ord_no=ord_no,  # 주문번호까지는 읽었을 수 있다 — 잃으면 그 체결이 남의 것이 된다
                 return_code=None,
                 return_msg=repr(resp),
             )
@@ -369,6 +375,37 @@ class KiwoomBroker:
         except Exception:  # 의도적 광범위 except — 1회 재시도, 두 번째도 실패하면 올린다.
             return fn(**kwargs)
 
+    def _read_rows(
+        self, fn: Callable[..., dict[str, Any]], rows_key: str, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        """목록 조회를 ``cont-yn`` 이 ``"Y"`` 인 동안 이어 읽어 전체 행을 돌려준다.
+
+        첫 페이지만 보면 뒤쪽 보유·미체결이 조용히 빠져 청산이 "보유 초과"로 막히거나 매도
+        잔량 예약이 0 이 된다. 연속 키는 ``kiwoom_client`` 가 응답 헤더에서 옮겨 담은 값이다.
+
+        Args:
+            fn: kiwoom-client 조회 메서드.
+            rows_key: 응답에서 행 목록이 담긴 키.
+            **kwargs: 조회 바디.
+
+        Returns:
+            모든 페이지의 행.
+
+        Raises:
+            RuntimeError: :data:`_MAX_PAGES` 를 넘겨도 다음 페이지가 남았을 때(잘린 목록을
+                전부인 것처럼 돌려주지 않는다).
+        """
+        rows: list[dict[str, Any]] = []
+        page: dict[str, Any] = {}
+        for _ in range(_MAX_PAGES):
+            resp = self._read(fn, **kwargs, **page)
+            rows.extend(resp.get(rows_key) or [])
+            next_key = resp.get("next-key")
+            if resp.get("cont-yn") != "Y" or not next_key:
+                return rows
+            page = {"cont_yn": "Y", "next_key": next_key}
+        raise RuntimeError(f"{rows_key}: {_MAX_PAGES}페이지를 넘겨도 다음 페이지가 남았다")
+
     def holdings(self) -> dict[str, Holding]:
         """``kt00018`` 계좌평가잔고내역 → 보유 종목(종목코드 → :class:`Holding`).
 
@@ -377,11 +414,14 @@ class KiwoomBroker:
         Returns:
             종목코드 → 보유.
         """
-        resp = self._read(
-            self._api.account.evaluation_balance_detail, qry_tp="1", dmst_stex_tp="KRX"
+        rows = self._read_rows(
+            self._api.account.evaluation_balance_detail,
+            BALANCE_ROWS_KEY,
+            qry_tp="1",
+            dmst_stex_tp="KRX",
         )
         out: dict[str, Holding] = {}
-        for row in resp.get(BALANCE_ROWS_KEY) or []:
+        for row in rows:
             code = normalize_code(row.get("stk_cd"))
             if not code:
                 continue
@@ -401,12 +441,16 @@ class KiwoomBroker:
         Returns:
             미체결 주문 목록.
         """
-        resp = self._read(
-            self._api.account.unfilled_orders, all_stk_tp="0", trde_tp="0", stex_tp="0"
+        rows = self._read_rows(
+            self._api.account.unfilled_orders,
+            UNFILLED_ROWS_KEY,
+            all_stk_tp="0",
+            trde_tp="0",
+            stex_tp="0",
         )
         out: list[OpenOrder] = []
         unknown_side = 0
-        for row in resp.get(UNFILLED_ROWS_KEY) or []:
+        for row in rows:
             ord_no = str(row.get("ord_no") or "").strip()
             if not ord_no:
                 continue
@@ -437,21 +481,38 @@ class KiwoomBroker:
             )
         return out
 
-    def prime(self) -> None:
+    def _filled_rows(self) -> list[dict[str, Any]]:
+        """``ka10076`` 당일 체결 행 전체."""
+        return self._read_rows(
+            self._api.account.filled_orders, FILLED_ROWS_KEY, **_FILLED_QUERY_BODY
+        )
+
+    def prime(self, baseline: Mapping[str, int] | None = None) -> None:
         """``poll_fills`` 의 누적 체결수량 기준선을 **Fill 을 내지 않고** 채운다.
 
         데몬 재시작 직후, ``poll_fills`` 를 처음 부르기 **전에 딱 한 번**
         호출한다. 안 하면 재시작 전에 이미 체결된 수량이 "새 체결"로 오인돼
         중복 처리된다(재시작 시점의 누적 체결수량을 ``0`` 으로 보기 때문).
         ``fills_verified=False`` 면 무동작이다(경고 1회).
+
+        ``baseline`` 없이 부르면 **지금까지의 체결 전부**가 기준선이라, 프로세스가 내려가 있던
+        사이의 체결은 :meth:`poll_fills` 로 나오지 않는다(대사로만 드러난다). 장부를 journal 로
+        되살렸으면 ``baseline=book.filled_qty(오늘)`` 을 넘긴다 — 조회 없이 "장부에 반영한
+        만큼"을 기준선으로 삼아, 다음 :meth:`poll_fills` 가 그 뒤 체결만 낸다(장부에 없는 다른
+        주체의 당일 체결도 한 번 나오고, ``OrderManager`` 가 ``foreign_fills`` 로 뺀다).
+
+        Args:
+            baseline: 주문번호 → 이미 반영한 당일 누적 체결수량. None 이면 조회해서 채운다.
         """
         if not self._fills_enabled():
             return
         with self._fills_lock:
             now = now_kst()
             self._reset_if_new_day(now)
-            resp = self._read(self._api.account.filled_orders, **_FILLED_QUERY_BODY)
-            self._diff_fills(resp, emit=False, ts=now)
+            if baseline is not None:
+                self._cum_filled = {normalize_ord_no(k): int(v) for k, v in baseline.items()}
+                return
+            self._diff_fills(self._filled_rows(), emit=False, ts=now)
 
     def poll_fills(self) -> list[Fill]:
         """``ka10076`` 체결요청 → 지난 호출 이후 새로 늘어난 체결만 :class:`Fill` 로.
@@ -474,8 +535,7 @@ class KiwoomBroker:
         with self._fills_lock:
             now = now_kst()
             self._reset_if_new_day(now)
-            resp = self._read(self._api.account.filled_orders, **_FILLED_QUERY_BODY)
-            return self._diff_fills(resp, emit=True, ts=now)
+            return self._diff_fills(self._filled_rows(), emit=True, ts=now)
 
     def _fills_enabled(self) -> bool:
         """체결 조회를 켜도 되는가. 꺼져 있으면 처음 한 번 경고 로그를 남긴다.
@@ -504,11 +564,13 @@ class KiwoomBroker:
             self._cum_filled.clear()
             self._fills_date = today
 
-    def _diff_fills(self, resp: dict[str, Any], *, emit: bool, ts: datetime) -> list[Fill]:
+    def _diff_fills(
+        self, filled_rows: list[dict[str, Any]], *, emit: bool, ts: datetime
+    ) -> list[Fill]:
         """체결 응답의 주문별 누적 체결수량을 기준선과 비교해 증분을 :class:`Fill` 로 낸다.
 
         Args:
-            resp: ``ka10076`` 체결 조회 응답.
+            filled_rows: ``ka10076`` 체결 행 전체.
             emit: False 면 기준선만 갱신하고 Fill 을 내지 않는다(:meth:`prime`).
             ts: Fill 에 붙일 시각.
 
@@ -517,7 +579,7 @@ class KiwoomBroker:
         """
         groups: dict[str, list[dict[str, Any]]] = {}
         order: list[str] = []
-        for row in resp.get(FILLED_ROWS_KEY) or []:
+        for row in filled_rows:
             raw_ord_no = str(row.get("ord_no") or "").strip()
             if not raw_ord_no:
                 continue

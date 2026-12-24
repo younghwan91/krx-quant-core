@@ -12,22 +12,25 @@ fill 을 JSONL 로 append(``fsync``)하고 :meth:`PositionBook.load` 로 재생�
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pandas as pd
 
 from krx_quant_core.costs.model import CostModelConfig, KoreanCostModel
 
-from .events import Fill, Holding
+from .events import Fill, Holding, normalize_ord_no
 from .schemas import FillJournalRow
 
 __all__ = ["PositionBook"]
+
+_log = logging.getLogger(__name__)
 
 _TRADE_COLUMNS = ["code", "entry_ts", "exit_ts", "qty", "entry_price", "exit_price", "pnl"]
 
@@ -47,6 +50,36 @@ class _Position:
     qty: int
     avg_price: Decimal
     entry_ts: datetime
+
+
+def _tail_fix(f: BinaryIO) -> bytes:
+    """journal 이 개행 없이 끝났으면 다음 줄이 거기 붙지 않게 고친다.
+
+    끝줄이 온전한 JSON 이면 개행만 빠진 것이라 먼저 쓸 개행을 돌려준다. 읽을 수 없으면 쓰다 만
+    조각이라(전원·디스크 가득) 로그에 남기고 잘라낸다 — 두면 중간 줄이 깨져
+    :meth:`PositionBook.load` 가 멈춘다.
+
+    Args:
+        f: ``a+b`` 로 연 journal.
+
+    Returns:
+        새 줄 앞에 붙일 바이트.
+    """
+    size = f.seek(0, os.SEEK_END)
+    if size == 0:
+        return b""
+    f.seek(size - 1)
+    if f.read(1) == b"\n":
+        return b""
+    f.seek(0)
+    tail = f.read().rpartition(b"\n")[2]
+    try:
+        json.loads(tail)
+    except ValueError:
+        _log.error("journal 의 쓰다 만 끝줄을 잘라낸다(%s): %r", f.name, tail)
+        f.truncate(size - len(tail))
+        return b""
+    return b"\n"
 
 
 def _zero_slippage_cost_model() -> KoreanCostModel:
@@ -87,6 +120,8 @@ class PositionBook:
         self._cost_model = cost_model or _zero_slippage_cost_model()
         self._positions: dict[str, _Position] = {}
         self._trades: list[dict[str, Any]] = []
+        #: (체결일, 정규화 주문번호) → 반영한 누적 수량. 재시작 뒤 체결 조회 기준선이 된다.
+        self._filled: dict[tuple[date, str], int] = {}
         self.realized_krw: float = 0.0
         #: 청산 체결(매도 fill) 수 — 분할 청산은 여러 번 센다. "포지션이 완전히 0 으로
         #: 닫힌 횟수"가 아니다(부분 매도 두 번 = 2, 완전 청산 한 번이 아니라).
@@ -119,10 +154,28 @@ class PositionBook:
             ValueError: ``fill.side`` 가 ``"buy"``·``"sell"`` 이 아닐 때.
         """
         if fill.side == "buy":
-            return self._apply_buy(fill)
-        if fill.side == "sell":
-            return self._apply_sell(fill)
-        raise ValueError(f"알 수 없는 매매구분: {fill.side!r}")
+            realized = self._apply_buy(fill)
+        elif fill.side == "sell":
+            realized = self._apply_sell(fill)
+        else:
+            raise ValueError(f"알 수 없는 매매구분: {fill.side!r}")
+        key = (fill.ts.date(), normalize_ord_no(fill.ord_no))
+        self._filled[key] = self._filled.get(key, 0) + fill.qty
+        return realized
+
+    def filled_qty(self, on: date) -> dict[str, int]:
+        """``on`` 에 이 장부가 반영한 주문별 누적 체결수량.
+
+        journal 로 되살린 뒤 :meth:`.kiwoom_broker.KiwoomBroker.prime` 의 ``baseline`` 으로 넘기면
+        프로세스가 내려가 있던 사이의 체결만 다시 나온다.
+
+        Args:
+            on: 체결일.
+
+        Returns:
+            정규화 주문번호 → 수량(주).
+        """
+        return {ord_no: qty for (day, ord_no), qty in self._filled.items() if day == on}
 
     def _apply_buy(self, fill: Fill) -> float:
         """매수 체결로 수량과 평단(가중평균)을 갱신한다.
@@ -259,8 +312,9 @@ class PositionBook:
         }
         assert self._journal_path is not None
         self._journal_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self._journal_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        line = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
+        with open(self._journal_path, "a+b") as f:
+            f.write(_tail_fix(f) + line)
             f.flush()
             os.fsync(f.fileno())
 
@@ -273,17 +327,25 @@ class PositionBook:
             **kw: :class:`PositionBook` 생성자의 나머지 키워드 인자.
 
         Returns:
-            복원된 장부(journal 경로가 걸려 있다).
+            복원된 장부(journal 경로가 걸려 있다). 개행 없이 끊긴 마지막 줄(쓰다 만 fill)은
+            건너뛰고 ``logging.error`` 로 남긴다 — 그 fill 은 대사로 확인한다. 그 밖의 읽을 수
+            없는 줄은 예외다.
         """
         path = Path(journal)
         book = cls(journal=None, **kw)
         if path.exists():
             with open(path, encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
+                for raw in f:
+                    line = raw.strip()
                     if not line:
                         continue
-                    row = json.loads(line)
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        if raw.endswith("\n"):
+                            raise
+                        _log.error("journal 끝줄이 쓰다 말았다 — 건너뛴다(%s): %r", path, line)
+                        continue
                     fill = Fill(
                         ord_no=row["ord_no"],
                         code=row["code"],

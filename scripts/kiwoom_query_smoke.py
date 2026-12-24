@@ -57,6 +57,7 @@ from krx_quant_core.execution.kiwoom_spec import (
     ORDER_PATH,
     UNFILLED_API_ID,
 )
+from krx_quant_core.market import normalize_code
 
 #: 체결요청 TR. ``kiwoom_broker`` 는 이 id 를 상수로 두지 않는다(``account.filled_orders``).
 FILLED_API_ID = "ka10076"
@@ -383,8 +384,28 @@ def summarize(name: str, resp: Mapping[str, Any], headers: Mapping[str, str]) ->
     }
 
 
+def code_mismatches(resp: Mapping[str, Any]) -> dict[str, int]:
+    """``normalize_code`` 가 6자리 코드를 못 살린 행의 원본 형식 → 행 수(없으면 빈 dict).
+
+    길이만 보면 못 잡는다 — ``"005930_NX"`` 는 ``"5930NX"`` 로 망가져도 6자다.
+    """
+    bad: dict[str, int] = {}
+    for row in _rows(resp):
+        if "stk_cd" not in row:
+            continue
+        m = _CODE_RE.match(str(row["stk_cd"] or "").strip())
+        if m is None or normalize_code(row["stk_cd"]) != m.group(2).upper():
+            shape = code_shape(row["stk_cd"])
+            bad[shape] = bad.get(shape, 0) + 1
+    return bad
+
+
 def parse_check(responses: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """가린 응답을 ``KiwoomBroker`` 파서에 그대로 먹여 본다(가짜 api, 주문 메서드 없음)."""
+    """가린 응답을 ``KiwoomBroker`` 파서에 그대로 먹여 본다(가짜 api, 주문 메서드 없음).
+
+    ``code_mismatches`` 가 비어 있지 않으면 그 TR 의 종목코드를 ``normalize_code`` 가 다른 코드로
+    바꾼다는 뜻이다(이슈 #54 의 접미 판정).
+    """
     def _reader(name: str) -> Callable[..., Mapping[str, Any]]:
         return lambda **_: responses.get(name, {})
 
@@ -401,7 +422,9 @@ def parse_check(responses: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     fills = broker.poll_fills()
     return {
         "holdings": len(holdings),
-        "holding_codes_valid": all(len(c) == 6 for c in holdings),
+        "code_mismatches": {
+            name: bad for name, resp in responses.items() if (bad := code_mismatches(resp))
+        },
         "open_orders": len(opens),
         "fills": len(fills),
         "skipped_rows": broker.skipped_rows,

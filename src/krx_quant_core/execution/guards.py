@@ -151,12 +151,14 @@ def _static_reason(
     code = intent.code
     if not code or len(code) != 6:
         return f"잘못된 종목코드: {code!r}"
-    # (1) 블록리스트 — 최우선. **매수·매도 양방향**.
-    if code in g.blocklist:
+    # (1) 블록리스트 — 최우선. **매수·매도 양방향**. 목록은 정규화돼 있으므로 소문자 코드
+    # (``0155e0``)가 비껴가지 않게 같은 정규화로 비교한다.
+    blocked_as = {code, normalize_code(code)}
+    if blocked_as & g.blocklist:
         name = names.get(code, "")
         return f"블록리스트 차단(보유/금지 종목{': ' + name if name else ''}) — {code}"
     # (1b) 동적 보유 병합 — **매수에만** 적용(N-1). 청산 매도는 막지 않는다.
-    if intent.side == "buy" and code in dynamic_buy_block:
+    if intent.side == "buy" and blocked_as & dynamic_buy_block:
         name = names.get(code, "")
         return f"실시간 보유종목 차단(매수){': ' + name if name else ''} — {code}"
     # (2) 화이트리스트 — 비어있지 않으면 그 외 전부 차단.
