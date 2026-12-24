@@ -63,7 +63,7 @@ class Market(StrEnum):
 def normalize_code(code: Any) -> str:
     """종목코드를 6자리로 정규화한다.
 
-    kt00018 응답은 ``"A041830"`` 처럼 알파벳 **접두**가 붙는다. 그것만 떼고 6자리를
+    kt00018 응답은 ``"A005930"`` 처럼 알파벳 **접두**가 붙는다. 그것만 떼고 6자리를
     그대로 둔다.
 
     **알파벳을 무조건 지우면 안 된다.** KRX 코드에는 가운데에 알파벳이 들어가는
@@ -96,7 +96,7 @@ def normalize_code(code: Any) -> str:
     text = "".join(ch for ch in text if ch.isalnum())
     if not text:
         return ""
-    # 7자리 + 알파벳 접두 = kt00018 형식("A041830"). 접두 한 글자만 뗀다.
+    # 7자리 + 알파벳 접두 = kt00018 형식("A005930"). 접두 한 글자만 뗀다.
     if len(text) == 7 and text[0].isalpha():
         text = text[1:]
     if len(text) > 6:

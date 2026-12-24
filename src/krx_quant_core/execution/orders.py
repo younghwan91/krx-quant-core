@@ -6,7 +6,7 @@ scalp-it ``adapters/kiwoom_order.py`` 의 순수 부분을 **동작 그대로** 
 원본과 다른 점은 둘뿐이고, 둘 다 계좌·키움 클라이언트에 묶인 것을 코어 밖으로 뺀
 것이다:
 
-* 종목명 표시에 쓰던 ``HELD_STOCK_NAMES``(scalp-it 계좌의 보유 3종목)는 코어에 없다.
+* 종목명 표시에 쓰던 ``HELD_STOCK_NAMES``(소비 레포가 정하는 종목 이름표)는 코어에 없다.
   대신 :attr:`OrderIntent.code_names` 클래스 변수로 받는다 — scalp-it 은 서브클래스에서
   자기 표를 넣으면 ``describe()``·``to_record()``·가드 사유 문자열이 글자 하나 안 바뀐다.
 * 알 수 없는 매매구분에서 원본은 ``KiwoomError`` 를 던졌다. 코어는 키움 클라이언트

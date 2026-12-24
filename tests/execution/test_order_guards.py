@@ -28,7 +28,7 @@ HELD_NAMES = {"041830": "인바디", "078930": "GS", "222800": "심텍"}
 
 
 class HeldGuardConfig(OrderGuardConfig):
-    """scalp-it 이 쓸 서브클래스 모양 — 보유 3종목을 항상 병합."""
+    """scalp-it 이 쓸 서브클래스 모양 — 지정한 종목을 항상 병합."""
 
     always_blocked: ClassVar[frozenset[str]] = HELD
 
@@ -74,7 +74,7 @@ def test_defaults_match_scalp_it():
 def test_subclass_reproduces_held_default_exactly():
     g = HeldGuardConfig()
     assert g.blocklist == HELD
-    # 설정으로 blocklist 를 줘도 보유 3종목은 빠지지 않는다(원본 __post_init__).
+    # 설정으로 blocklist 를 줘도 항상 막는 종목은 빠지지 않는다(원본 __post_init__).
     g2 = HeldGuardConfig(blocklist=frozenset({"A005930"}))
     assert g2.blocklist == HELD | {"005930"}
     # replace 계열도 서브클래스를 유지해 병합이 계속된다.

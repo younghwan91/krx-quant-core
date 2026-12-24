@@ -112,7 +112,7 @@
 
 ### 3.11 `holdings()` (`:297-315`)
 - 요청: `api.account.evaluation_balance_detail(qry_tp="1", dmst_stex_tp="KRX")`(`:302-304`) — `kt00018`.
-- 파싱: `resp.get(BALANCE_ROWS_KEY)`(`"acnt_evlt_remn_indv_tot"`) 행마다 `normalize_code(stk_cd)`(`"A041830"` → `"041830"`), 빈 코드 건너뜀(`:307-309`), `rmnd_qty` 를 `strip_sign`, 0 이면 건너뜀(`:310-312`), `pur_pric` 를 `_strip_sign_float`(`:313`), `out[code] = Holding(…)`(`:314`).
+- 파싱: `resp.get(BALANCE_ROWS_KEY)`(`"acnt_evlt_remn_indv_tot"`) 행마다 `normalize_code(stk_cd)`(`"A005930"` → `"005930"`), 빈 코드 건너뜀(`:307-309`), `rmnd_qty` 를 `strip_sign`, 0 이면 건너뜀(`:310-312`), `pur_pric` 를 `_strip_sign_float`(`:313`), `out[code] = Holding(…)`(`:314`).
 - 엣지 케이스:
   - **같은 코드 행 중복**: 뒤 행이 앞 행을 덮어쓴다(`:314`). 응답이 한 종목을 여러 행(예: 신용/현금 구분)으로 줄 수 있는지는 미확인이다.
   - **`resp` 가 dict 가 아님**: `AttributeError` 가 호출부로 샌다. `OrderManager` 는 이를 잡는다(`oms.py:277`, `432`).

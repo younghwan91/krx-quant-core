@@ -40,7 +40,7 @@
   2. `max_qty = max(1, min(int(max_qty), cap))`(`:66`) — 설정으로 하드캡을 넘을 수 없다(테스트 `test_order_guards.py:87`).
   3. 블록리스트 = 정규화한 `blocklist` ∪ `type(self).always_blocked`(정규화하지 않음), 빈 문자열 제거(`:68-69`).
   4. 화이트리스트 = 정규화, 빈 값 제거(`:70-74`).
-- 엣지: `always_blocked` 는 정규화하지 않고 병합한다 — 서브클래스가 `"A041830"` 처럼 넣으면 그대로 남아 실제 6자리 코드와 매칭되지 않는다(소견 4). `max_orders_*` 와 `price_band_pct` 는 검증하지 않는다 — 음수면 아래 판정이 이상해진다(소견 5).
+- 엣지: `always_blocked` 는 정규화하지 않고 병합한다 — 서브클래스가 `"A005930"` 처럼 넣으면 그대로 남아 실제 6자리 코드와 매칭되지 않는다(소견 4). `max_orders_*` 와 `price_band_pct` 는 검증하지 않는다 — 음수면 아래 판정이 이상해진다(소견 5).
 - frozen dataclass 를 `object.__setattr__` 로 정규화한다(표준 관용구).
 
 ### 3.2 `with_allowed(codes)` (`:76-83`), `with_blocked(codes)` (`:85-88`)
@@ -154,7 +154,7 @@ OrderManager.sell  (기본 guard_sells=False → 이 모듈을 거치지 않는�
    - 문제: `preorder_holdings_check=True` 매니저에서 한 번 보유로 잡힌 종목은 청산 뒤에도 프로세스 수명 동안 매수가 막힌다. 날짜가 바뀌어도 `observe_day` 는 카운터만 리셋한다. 공유 계좌에선 다른 데몬의 보유도 이 집합에 들어가 영구 매수 차단이 된다. 장중에만 도는 데몬이면 하루 안에서 끝나지만, 다일 상주 데몬이면 차단이 누적된다. 원본 scalp-it 규약과 같은지(재진입 금지 의도인지)는 이 레포에서 확인할 수 없다.
    - 제안: 의도라면 docstring 에 "프로세스 수명 동안 유지"를 적는다. 아니라면 `observe_day` 에서 같이 비우는 옵션을 새로 둔다(기본 불변).
 
-4. **[Info] `always_blocked` 는 정규화하지 않고 병합한다** — `guards.py:68`. 서브클래스가 `"A041830"` 같은 접두 형식을 넣으면 실제 판정에서 매칭되지 않는다. 다른 두 집합은 정규화하므로 비대칭이다. `{normalize_code(c) for c in type(self).always_blocked}` 로 바꾸면 이미 6자리인 입력의 결과는 같다.
+4. **[Info] `always_blocked` 는 정규화하지 않고 병합한다** — `guards.py:68`. 서브클래스가 `"A005930"` 같은 접두 형식을 넣으면 실제 판정에서 매칭되지 않는다. 다른 두 집합은 정규화하므로 비대칭이다. `{normalize_code(c) for c in type(self).always_blocked}` 로 바꾸면 이미 6자리인 입력의 결과는 같다.
 
 5. **[Info] 음수 설정값은 검증하지 않는다** — `guards.py:56-58`, `:146-148`. `max_orders_total=-1` 은 모든 매수를 막고(fail-closed), `price_band_pct=-0.01` 은 `dev > -0.01+1e-9` 가 언제나 참이라 모든 주문을 막는다. 둘 다 안전 쪽이지만 사유 문자열이 원인을 알려 주지 않는다.
 
