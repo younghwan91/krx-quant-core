@@ -34,7 +34,13 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from .daily import AFTERMARKET_START, TRADE_VALUE_UNIT, daily_panel, load_daily_bars
+from .daily import (
+    _EQUITY_TABLES,
+    AFTERMARKET_START,
+    TRADE_VALUE_UNIT,
+    daily_panel,
+    load_daily_bars,
+)
 from .db import connect, fetch_frame, sql_literal
 
 __all__ = [
@@ -148,8 +154,7 @@ def _equity_codes(conn: Any) -> set[str]:
     """
     rows = fetch_frame(
         conn,
-        "SELECT code FROM stocks UNION SELECT code FROM delisted_stocks "
-        "UNION SELECT code FROM kind_delistings",
+        " UNION ".join(f"SELECT code FROM {t}" for t in _EQUITY_TABLES),
         ["code"], dtypes={"code": str},
     )  # fmt: skip
     return set(rows["code"].astype(str))

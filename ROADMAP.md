@@ -138,7 +138,7 @@ R1~R10 은 이슈로 추적하며, 이슈 번호는 맨 아래 [추적 이슈](#
 main 에 머지해도 소비 레포는 바뀌지 않습니다. 영향이 가는 길은 하나뿐입니다.
 
 1. 기능 PR 을 머지합니다.
-2. 버전을 올리는 커밋을 만듭니다(`pyproject.toml`·`__version__`·README 설치 줄·`uv.lock`, `scripts/check_release.py` 가 네 곳을 대조합니다).
+2. 버전을 올리는 커밋을 만듭니다(`pyproject.toml`·`__version__`·README·README.en 설치 줄·`uv.lock`, `scripts/check_release.py` 가 대조합니다).
 3. main 위에 `vX.Y.Z` 태그를 답니다. `publish.yml` 이 검증한 뒤 PyPI 에 올리며, **되돌릴 수 없습니다**.
 4. 소비 레포마다 핀과 lock 을 올리는 PR 을 내고, 그 레포 테스트가 통과한 뒤 머지합니다. 마지막에 `kqc pins` 가 green 이어야 합니다.
 

@@ -27,6 +27,7 @@ from .schemas import (
     PeriodSummary,
     RegimeBucket,
 )
+from .sharpe import _DEGENERATE_STD  # 표본 std 가 이보다 작으면 퇴화(Sharpe·t 정의 안 됨)
 
 __all__ = [
     "PPY",
@@ -46,8 +47,6 @@ PPY = 12  # periods per year (monthly return series)
 
 # 연 거래일 수 — summarize_periods 의 연환산(252/horizon 기간/년)
 _TRADING_DAYS_PER_YEAR = 252
-# 표본 std 가 이보다 작으면 퇴화(Sharpe 정의 안 됨) — stats.sharpe 와 같은 문턱
-_DEGENERATE_STD = 1e-12
 # 부트스트랩 기본 재표본 횟수(paired_bootstrap·paired_date_bootstrap 공통)
 _DEFAULT_N_BOOT = 2000
 # 95% 부트스트랩 CI 의 아래·위 분위(퍼센트)

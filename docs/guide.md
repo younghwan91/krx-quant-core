@@ -402,7 +402,7 @@ KRX_QUANT_CORE_DISABLE_NUMBA=1 uv run --extra dev --extra fast pytest -q   # num
 krx-quant-core/
 ├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
 ├── tests/                # 소스와 같은 서브패키지 구조, numba 경로와 폴백이 같은 골든을 통과
-├── scripts/              # check_release.py(버전 네 곳 대조) · 브랜드 이미지 생성기 · 위험모델 검증
+├── scripts/              # check_release.py(버전 적힌 곳 모두 대조) · 브랜드 이미지 생성기 · 위험모델 검증
 └── docs/                 # guide.md(상세 가이드) · superpowers/(설계·계획) · diagrams/ · images/
 ```
 

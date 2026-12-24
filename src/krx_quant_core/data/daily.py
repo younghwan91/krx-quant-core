@@ -68,6 +68,7 @@ from .intraday import (
     TS_UNIT,
     _today_kst,
     is_delayed_close,
+    may_close_late,
 )
 from .store import ColumnStore
 
@@ -725,7 +726,7 @@ _SESSION_COLUMNS = ("code", "open", "high", "low", "close", "volume", "trade_val
 def _last_regular_bar(conn: Any, day: date) -> dtime:
     """``day`` 의 정규장 마지막 분봉 — 평소 15:32, 마감이 1시간 늦은 날(수능)은 16:32.
 
-    전 종목 분봉으로 판정한다(:func:`~.intraday.is_delayed_close`).
+    11·12월 목요일만 전 종목 분봉으로 판정한다(:func:`~.intraday.is_delayed_close`).
 
     Args:
         conn: DB 연결.
@@ -734,6 +735,8 @@ def _last_regular_bar(conn: Any, day: date) -> dtime:
     Returns:
         마지막 봉 시작 시각(포함).
     """
+    if not may_close_late(day):
+        return REGULAR_LAST_BAR
     lo, hi = (sql_literal(datetime.combine(day, t)) for t in CLOSE_AUCTION_GAP)
     cur = conn.cursor()
     try:

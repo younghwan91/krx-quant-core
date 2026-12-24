@@ -224,11 +224,12 @@ def redact_dsn_error(exc: Exception, dsn: str) -> Exception:
     parts = [p for s in secrets for p in (s, *re.split(r"[@/:?#]", s)) if len(p) >= 3]
     if not (dsn in text or _DSN_PARSE_ERROR.search(text) or any(p in text for p in parts)):
         return exc
-    msg = (
-        f"cannot connect with {DSN_ENV} (driver message hidden: it quotes the connection string). "
-        "Use postgresql://user:password@host:port/db without a +driver suffix and "
-        "percent-encode special characters in the password"
-    )
+    msg = "cannot connect to Postgres (driver message hidden: it may contain the password)"
+    if dsn in text or _DSN_PARSE_ERROR.search(text):
+        msg += (
+            f". Check {DSN_ENV}: use postgresql://user:password@host:port/db without a +driver "
+            "suffix and percent-encode special characters in the password"
+        )
     try:
         return type(exc)(msg)
     except TypeError:

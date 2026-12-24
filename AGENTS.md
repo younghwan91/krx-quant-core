@@ -34,9 +34,9 @@ uv sync --extra dev                      # + --extra fast(numba) --extra opt(opt
 uv run pytest -q                         # ~950 tests, 1분 안팎
 uv run ruff check src tests              # CI 와 같은 ruff==0.16.2
 KRX_QUANT_CORE_DISABLE_NUMBA=1 uv run --extra dev --extra fast pytest -q   # numba 있어도 파이썬 폴백 경로로
-python scripts/check_release.py          # 버전 네 곳·sdist 허용 목록 대조
+python scripts/check_release.py          # 버전 일치·sdist 허용 목록 대조
 uv run --with mypy==2.4.1 mypy src/krx_quant_core   # CI typecheck 잡과 같은 mypy(설정은 pyproject [tool.mypy])
-uvx pre-commit run --all-files           # ruff·yaml/toml·버전 네 곳. 전역 pre-commit 훅이 커밋마다 자동으로 돈다(SKIP_CI_LOCAL=1 이면 건너뜀)
+uvx pre-commit run --all-files           # ruff·yaml/toml·버전 일치. 전역 pre-commit 훅이 커밋마다 자동으로 돈다(SKIP_CI_LOCAL=1 이면 건너뜀)
 uv run kqc pins                          # ~/git/<소비레포> 의 핀·lock 표. 뒤처진 레포가 있으면 exit 1
 ```
 

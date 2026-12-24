@@ -55,7 +55,6 @@ P = {
     ),
 }
 
-SERIES = ["blue", "amber", "green", "violet"]  # 범주 색 고정 순서
 
 
 def _font() -> str:

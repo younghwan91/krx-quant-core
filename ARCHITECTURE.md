@@ -24,9 +24,9 @@
 
 ```
 기능 PR 머지 ─▶ 버전 올림 커밋(pyproject version · __init__.__version__ · README 설치 줄 · uv.lock)
-            ─▶ scripts/check_release.py (네 곳 대조, CI release-check 잡과 같은 검사)
+            ─▶ scripts/check_release.py (적힌 곳 모두 대조, CI release-check 잡과 같은 검사)
             ─▶ git tag -a vX.Y.Z (main 위) ─▶ publish.yml
-                   verify: 태그가 origin/main 조상인가 · check_release.py --tag · pytest × {[dev,fast,portfolio], [dev]}
+                   verify: 태그가 origin/main 조상인가 · check_release.py --tag · pytest × {[dev,fast,portfolio,opt], [dev]}
                    build: 빌드·sdist 허용 목록 확인 → publish: PyPI 업로드 (되돌릴 수 없음)
             ─▶ 소비 레포마다 핀 + uv lock PR ─▶ `kqc pins` green
 ```
@@ -337,7 +337,7 @@ SQL 은 패키지 안에서만 조립하고 값은 `sql_literal` 로 검증해 �
   → [guide.md "안전 규칙"](docs/guide.md#안전-규칙--지키는-것과-아직-못-미더운-것). 브로커 동작 가설은 실서버 조회 스모크로 먼저 확인한다.
 - **표·비용의 정본.** 호가단위 표는 `kiwoom_client.tick_size`. 비용 기본값은 정가(할인·면제·리베이트 미반영).
   세율은 거래일 기준 `TAX_SCHEDULE`.
-- **릴리스 일관성.** 버전 네 곳과 sdist 허용 목록(`pyproject [tool.hatch.build.targets.sdist]` = `check_release.py` `SDIST_ALLOWED`)을
+- **릴리스 일관성.** 버전 일치와 sdist 허용 목록(`pyproject [tool.hatch.build.targets.sdist]` = `check_release.py` `SDIST_ALLOWED`)을
   `tests/test_release_consistency.py`·CI `release-check`·`publish.yml` 이 확인한다.
 
 ## 7. 확장 지점

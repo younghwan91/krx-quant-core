@@ -455,3 +455,11 @@ def test_ordinary_connect_errors_are_kept(monkeypatch):
 def test_core_settings_repr_hides_the_dsn():
     got = config.CoreSettings.from_env({config.DSN_ENV: "postgresql://u:FAKEPW@h/db"})
     assert "FAKEPW" not in repr(got) and got.dsn is not None
+
+
+def test_redaction_gives_dsn_advice_only_for_parse_errors():
+    dsn = "postgresql://quant:quant@h/db"
+    plain = config.redact_dsn_error(_DriverError('database "quant" does not exist'), dsn)
+    assert "may contain the password" in str(plain) and "+driver" not in str(plain)
+    parse = config.redact_dsn_error(_DriverError(f'missing "=" after "{dsn}"'), dsn)
+    assert "+driver" in str(parse)

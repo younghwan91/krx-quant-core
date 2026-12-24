@@ -171,3 +171,42 @@ def test_calendar_without_store_reads_the_given_database(db, tmp_path):
     first = D.trading_calendar(conn=db, store=False, today=today)
     second = D.trading_calendar(conn=other, store=False, today=today)
     assert first.is_session(date(2026, 1, 2)) and not second.is_session(date(2026, 1, 2))
+
+
+def test_only_possible_csat_days_cost_a_query(db):
+    seen: list[str] = []
+    db.set_trace_callback(seen.append)
+    D.regular_session_bars(date(2026, 10, 12), date(2026, 10, 16), conn=db)
+    assert not any("count(" in q for q in seen)
+    D.regular_session_bars(CSAT, CSAT, conn=db)
+    assert sum("count(" in q for q in seen) == 1
+
+
+def test_forget_keeps_readers_on_one_generation(tmp_path):
+    """비운 뒤 다시 써도, 옛 세대를 읽던 독자가 새 파일과 섞어 읽지 않는다."""
+    st = D.ColumnStore("x", root=tmp_path)
+    st.write("k", {"a": np.zeros(3), "b": np.zeros(3)})
+    pinned = st.meta("k")["gen"]
+    with st.lock("k"):
+        st.forget("k")
+    assert not st.has("k", ["a"])
+    st.write("k", {"a": np.ones(3), "b": np.ones(3)})
+    assert st.meta("k")["gen"] > pinned
+    assert st._read_gen("k", pinned, ["a", "b"], [], False)["b"].tolist() == [0, 0, 0]
+
+
+def test_load_day_survives_a_cache_emptied_before_the_read(db, tmp_path, monkeypatch):
+    st = D.ColumnStore("minute_bars", root=tmp_path)
+    day = date(2026, 10, 12)
+    kw = {"conn": db, "store": st, "today": date(2026, 10, 14)}
+    _bar(db, day, "19:59:00", 100)
+    D.load_minute_bars(day, **kw)
+    real = st.read
+
+    def emptied(*a, **k):
+        with st.lock(day.isoformat()):
+            st.forget(day.isoformat())
+        return real(*a, **k)
+
+    monkeypatch.setattr(st, "read", emptied)
+    assert len(D.load_minute_bars(day, **kw)) == 1
