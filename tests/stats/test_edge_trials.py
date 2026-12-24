@@ -94,3 +94,12 @@ def test_non_object_json_lines_are_skipped_not_fatal(tmp_path):
     record_trial("x", CFG_A, logs_dir=tmp_path)
     record_trial("x", CFG_A, logs_dir=tmp_path)  # 중복 제거도 그대로
     assert count_trials("x", logs_dir=tmp_path) == 1
+
+
+def test_append_after_torn_line_does_not_lose_the_new_trial(tmp_path):
+    for i in range(3):
+        record_trial("a", {"i": i}, logs_dir=tmp_path)
+    path = ledger_path("a", logs_dir=tmp_path)
+    path.write_bytes(path.read_bytes()[:-10])  # 마지막 행을 쓰다가 끊겼다
+    record_trial("a", {"i": 99}, logs_dir=tmp_path)
+    assert count_trials("a", logs_dir=tmp_path) == 3  # 온전한 둘 + 새 것

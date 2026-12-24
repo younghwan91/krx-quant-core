@@ -13,8 +13,11 @@
 DSR 의 N 은 "시도한 서로 다른 config 수"를 반영해야 하기 때문이다(사람이 세면 부탁이지
 규율이 아니다).
 
-캐시: 같은 git sha·같은 데이터 구간·같은 objective(``모듈.qualname``)·같은 config 면 이전
-결과를 그대로 쓴다(재실행 방지). 코드나 데이터가 바뀌면 키가 바뀌어 다시 계산한다.
+캐시: 같은 git sha·같은 데이터 구간·같은 objective(``모듈.qualname`` + 그 소스 파일 내용)·
+같은 config 면 이전 결과를 그대로 쓴다(재실행 방지). 코드나 데이터가 바뀌면 키가 바뀌어 다시
+계산한다. 소스 파일을 키에 넣는 이유는 git 이 추적하지 않는 스크립트의 수정은 sha 에도 dirty
+판정에도 안 잡히고, 스크립트마다 objective 이름이 ``__main__.objective`` 로 같기 때문이다. 소스를
+못 읽으면 캐시를 끈다. objective 가 import 하는 **추적 안 된 다른 모듈**의 수정은 잡지 못한다.
 
 - **dirty 트리면 캐시를 통째로 끈다**(읽기·쓰기 모두). 스윕 시작 때 ``git_dirty`` 를 본다.
   커밋 안 된 변경은 sha 에 안 잡혀, 읽으면 옛 코드 결과를 새 코드 결과로 믿고 쓰면 다음
@@ -30,6 +33,7 @@ DSR 의 N 은 "시도한 서로 다른 config 수"를 반영해야 하기 때문
 from __future__ import annotations
 
 import hashlib
+import inspect
 import itertools
 import json
 import multiprocessing
@@ -82,16 +86,23 @@ def _default_n_jobs() -> int:
     return max(1, min((os.cpu_count() or 2) - 2, cap))
 
 
-def _objective_id(objective: Callable[[dict], dict]) -> str:
-    """캐시 키에 쓰는 objective 식별자(``모듈.qualname``).
+def _objective_id(objective: Callable[[dict], dict]) -> str | None:
+    """캐시 키에 쓰는 objective 식별자(``모듈.qualname`` + 소스 파일 해시).
 
     Args:
         objective: 스윕 목적 함수.
 
     Returns:
-        ``"모듈.qualname"`` 문자열.
+        ``"모듈.qualname@sha256"`` 문자열. 소스 파일을 못 읽으면 None(캐시를 쓰지 않는다).
     """
-    return f"{objective.__module__}.{objective.__qualname__}"
+    try:
+        source = inspect.getsourcefile(objective)
+        digest = hashlib.sha256(Path(source).read_bytes()).hexdigest() if source else None
+    except (OSError, TypeError):
+        digest = None
+    if digest is None:
+        return None
+    return f"{objective.__module__}.{objective.__qualname__}@{digest}"
 
 
 def _cache_key(git_sha: str, data: DataSpec, cfg: dict[str, Any], objective_id: str) -> str:
@@ -186,6 +197,7 @@ def _run_one(
     git_sha: str,
     data: DataSpec,
     cache_dir: Path | None,
+    objective_id: str | None,
 ) -> dict[str, Any]:
     """한 config 를 돈다(캐시 조회 → 없으면 objective 실행 → 캐시 기록). 행 하나를 반환.
 
@@ -198,13 +210,14 @@ def _run_one(
         git_sha: 캐시 키에 쓰는 HEAD sha.
         data: 캐시 키에 쓰는 데이터 구간 명세.
         cache_dir: 캐시 디렉터리. ``None`` 이면 캐시를 쓰지 않는다.
+        objective_id: 부모가 한 번 낸 :func:`_objective_id`. ``None`` 이면 캐시를 쓰지 않는다.
 
     Returns:
         config 열 + 지표 열(실패면 ``error`` 열)을 합친 행 dict.
     """
     cache_path = None
-    if cache_dir is not None:
-        key = _cache_key(git_sha, data, cfg, _objective_id(objective))
+    if cache_dir is not None and objective_id is not None:
+        key = _cache_key(git_sha, data, cfg, objective_id)
         cache_path = cache_dir / f"{key}.json"
         cached = _read_cache(cache_path)
         if cached is not None:
@@ -363,20 +376,26 @@ def run_sweep(
         record_trials(label, configs, logs_dir=logs_dir)
 
         git_sha = git_head(repo_root)
+        # 부모에서 한 번만 낸다 — 도는 중에 파일을 고쳐도 한 스윕의 키는 하나다.
+        shared: dict[str, Any] = {
+            "git_sha": git_sha,
+            "data": data,
+            "cache_dir": cache_dir,
+            "objective_id": _objective_id(objective) if cache_dir is not None else None,
+        }
         if n_jobs == 1 or len(configs) <= 1:
             rows = [
-                _run_one(objective, cfg, git_sha=git_sha, data=data, cache_dir=cache_dir)
-                for cfg in configs
+                _run_one(objective, cfg, **shared) for cfg in configs
             ]
         else:
             with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
-                futures = [
-                    pool.submit(
-                        _run_one, objective, cfg, git_sha=git_sha, data=data, cache_dir=cache_dir
-                    )
-                    for cfg in configs
-                ]
-                rows = [fut.result() for fut in futures]
+                futures = [pool.submit(_run_one, objective, cfg, **shared) for cfg in configs]
+                try:
+                    rows = [fut.result() for fut in futures]
+                except BaseException:
+                    # 치명 오류·Ctrl-C — 남은 config 를 다 돌고 나서야 알리지 않는다.
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    raise
 
         n_trials = count_trials(label, logs_dir=logs_dir)
         errors = sum(1 for row in rows if "error" in row)

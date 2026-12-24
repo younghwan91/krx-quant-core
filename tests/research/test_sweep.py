@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
@@ -387,3 +388,38 @@ def test_run_sweep_bad_mp_context_fails_before_any_ledger_row(repo):
     from krx_quant_core.runtime.gitstate import resolve_trials_dir
 
     assert count_trials("mpbad", logs_dir=resolve_trials_dir(repo, None)) == 0
+
+
+def _load_objective(path: Path, factor: int):
+    """git 이 추적하지 않는 스크립트의 objective(``__main__.objective`` 처럼 이름이 늘 같다)."""
+    path.write_text(f"def objective(cfg):\n    return {{'v': cfg['x'] * {factor}}}\n",
+                    encoding="utf-8")
+    ns: dict = {"__name__": "__main__"}
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    return ns["objective"]
+
+
+def test_cache_follows_untracked_script_source(repo):
+    def values(name: str, factor: int) -> list[int]:
+        fn = _load_objective(repo / name, factor)
+        r = run_sweep(fn, grid(x=[1, 2]), label="src", repo_root=repo, data=DATA, n_jobs=1)
+        return list(r.frame["v"])
+
+    assert values("exp.py", 1) == [1, 2]
+    assert values("exp.py", 100) == [100, 200]  # 같은 파일을 고쳤다
+    assert values("other.py", 7) == [7, 14]  # 이름이 같은 다른 스크립트
+
+
+def objective_first_is_fatal(cfg: dict) -> dict:
+    time.sleep(0.05)
+    with open(cfg["log"], "a", encoding="utf-8") as f:  # 환경 변수는 forkserver 에 안 닿는다
+        f.write("1")
+    return {"v": object() if cfg["x"] == 0 else 1}
+
+
+def test_fatal_error_cancels_queued_configs(repo, tmp_path):
+    log = tmp_path / "calls.log"
+    with pytest.raises(TypeError):
+        run_sweep(objective_first_is_fatal, grid(x=list(range(60)), log=[str(log)]), label="fatal",
+                  repo_root=repo, data=DATA, n_jobs=2)
+    assert len(log.read_text(encoding="utf-8")) < 40

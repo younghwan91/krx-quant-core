@@ -258,7 +258,7 @@ class RaceResult:
 
     @property
     def leader(self) -> str:
-        """살아 있는 후보 중 공통 시드 집합 평균 최대(동률 = 앞 순서).
+        """살아 있는 후보 중 공통 시드 집합 평균 최대(동률 = 앞 순서, 평균 NaN 은 맨 뒤).
 
         Returns:
             리더 후보 이름.
@@ -272,7 +272,8 @@ class RaceResult:
             Returns:
                 ``(평균, -순서)``.
             """
-            return (np.mean(list(self.scores[c].values())), -self.alive.index(c))
+            mean = float(np.mean(list(self.scores[c].values())))
+            return (-np.inf if np.isnan(mean) else mean, -self.alive.index(c))
         return max(self.alive, key=key)
 
 

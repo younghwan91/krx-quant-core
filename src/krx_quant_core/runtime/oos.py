@@ -203,6 +203,7 @@ def check(
         OOSLocked: 잠긴 OOS 와 겹치는데 최종 평가가 아닐 때.
         RunRefused: 최종 평가인데 ``PREREG.lock`` 이 없거나 문서가 바뀌었거나 없을 때,
             또는 다른 실행이 먼저 ``FINAL.lock`` 을 만들었을 때.
+        ValueError: ``start`` 가 ``end`` 보다 뒤일 때.
 
     Warns:
         OOSUndefinedWarning: ``final=True`` 인데 label 에 OOS 정의가 없을 때(v0.11.0 부터 거부).
@@ -220,6 +221,8 @@ def check(
             )
         return
     s, e = date.fromisoformat(start), date.fromisoformat(end)
+    if s > e:  # 뒤집힌 구간은 아래 겹침 판정을 그대로 빠져나간다
+        raise ValueError(f"{label}: data start {start} is after end {end}")
     os_, oe = date.fromisoformat(spec["start"]), date.fromisoformat(spec["end"])
     if not (s <= oe and e >= os_):
         return
