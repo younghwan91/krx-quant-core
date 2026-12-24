@@ -210,3 +210,22 @@ def test_code_shape(smoke):
     assert smoke.code_shape("005930_NX") == "999999_NX"
     assert smoke.code_shape("0155E0") == "9999X9"
     assert smoke.code_shape(None) == ""
+
+
+def test_parse_check_reports_codes_the_normalizer_changes(smoke, monkeypatch):
+    rows = [
+        {"ord_no": "1", "stk_cd": "A005930", "io_tp_nm": "+매수", "ord_qty": "1", "oso_qty": "1"},
+        {"ord_no": "2", "stk_cd": "005930_NX", "io_tp_nm": "-매도", "ord_qty": "1", "oso_qty": "1"},
+    ]
+    responses = {"ka10075_all": {"oso": rows}, "ka10076_all": {"cntr": rows[:1]}}
+    # 접미를 뗄 줄 모르는 정규화 — 결과가 6자라 길이 검사로는 안 보인다(AUDIT M5).
+    monkeypatch.setattr(
+        smoke, "normalize_code", lambda c: "".join(ch for ch in c if ch.isalnum())[-6:]
+    )
+    assert smoke.parse_check(responses)["code_mismatches"] == {"ka10075_all": {"999999_NX": 1}}
+    monkeypatch.setattr(smoke, "normalize_code", lambda c: c.split("_")[0][-6:])
+    assert smoke.parse_check(responses)["code_mismatches"] == {}
+
+
+def test_code_mismatches_flags_unreadable_code(smoke):
+    assert smoke.code_mismatches({"cntr": [{"stk_cd": "MASKED"}, {"stk_cd": ""}]}) == {"": 1}
