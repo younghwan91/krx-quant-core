@@ -334,6 +334,28 @@ def find_leaks(masked: Any, secrets: set[str]) -> list[str]:
     return [s[:2] + "…" for s in sorted(secrets) if len(s) >= 4 and s in dumped]
 
 
+def trim_rows(resp: Any) -> Any:
+    """목록마다 (종목코드 형식, 매매구분)별 첫 행만 — 행 수는 보유 종목·체결 건수라 공개하지 않는다.
+
+    Args:
+        resp: 가린 응답.
+
+    Returns:
+        행을 줄인 응답(원본은 건드리지 않는다).
+    """
+    if not isinstance(resp, dict):
+        return resp
+    out = dict(resp)
+    for key, rows in resp.items():
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            kinds: dict[tuple[str, ...], dict[str, Any]] = {}
+            for row in rows:
+                side = (str(row.get(k, "")) for k in ("io_tp_nm", "sell_tp_nm", "sell_tp"))
+                kinds.setdefault((code_shape(row.get("stk_cd")), *side), row)
+            out[key] = list(kinds.values())
+    return out
+
+
 # ----- 요약 ------------------------------------------------------------------------
 
 
@@ -510,11 +532,14 @@ def main(argv: list[str] | None = None) -> int:
             "_note": (
                 "scripts/kiwoom_query_smoke.py 출력. "
                 "계좌·주문번호·종목코드·종목명·금액·수량은 형식만 남기고 가렸다"
-                "(0 은 0, 0 아닌 값은 끝자리 1). 응답 코드·구분 텍스트는 원본."
+                "(0 은 0, 0 아닌 값은 끝자리 1). 응답 코드·구분 텍스트는 원본. "
+                "행은 종목코드 형식·매매구분별 하나만 남겼다."
             ),
             "run_at": record["run_at"],
             "server": record["server"],
-            "responses": masked,
+            "responses": {
+                k: {**v, "response": trim_rows(v["response"])} for k, v in masked.items()
+            },
         }
         out.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {out}", file=sys.stderr)

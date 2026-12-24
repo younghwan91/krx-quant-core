@@ -122,18 +122,21 @@ def connect(dsn: str | None = None, **kwargs: Any) -> Any:
     if "connect_timeout" not in kwargs and "connect_timeout" not in target:
         kwargs["connect_timeout"] = CONNECT_TIMEOUT_S
     try:
-        import psycopg  # type: ignore[import-not-found]
-
-        return psycopg.connect(target, **kwargs)
+        import psycopg as driver  # type: ignore[import-not-found]
     except ImportError:
-        pass
+        try:
+            import psycopg2 as driver  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError(
+                "no Postgres driver: pip install 'krx-quant-core[db]' (psycopg) or psycopg2"
+            ) from exc
     try:
-        import psycopg2  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise ImportError(
-            "no Postgres driver: pip install 'krx-quant-core[db]' (psycopg) or psycopg2"
-        ) from exc
-    return psycopg2.connect(target, **kwargs)
+        return driver.connect(target, **kwargs)
+    except Exception as exc:
+        safe = config.redact_dsn_error(exc, target)
+        if safe is exc:
+            raise
+        raise safe from None
 
 
 def is_postgres(conn: Any) -> bool:
