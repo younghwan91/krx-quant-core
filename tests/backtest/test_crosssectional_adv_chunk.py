@@ -52,3 +52,17 @@ def test_chunked_equals_unchunked_small_and_degenerate_inputs():
         V = _panel(max(n, 4), nD, seed=n + nD + w)[:n]
         got, ref = _both(V, nD, w)
         assert np.array_equal(got, ref, equal_nan=True), (n, nD, w)
+
+
+def test_single_column_equals_the_panel_column():
+    for order in ("C", "F"):
+        for w in (3, 20, 60):
+            V = np.asarray(_panel(cs._ADV_ROW_CHUNK + 9, 70, seed=w), order=order)
+            for like in (V, V.astype(np.float32)):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)
+                    panel = cs._trailing_adv(V, 70, w, like)
+                    for t in (0, w - 1, w, w + 1, 69):
+                        got = cs._adv_column(V, t, w, like)
+                        assert got.dtype == panel.dtype
+                        np.testing.assert_array_equal(got, panel[:, t])
