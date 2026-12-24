@@ -28,7 +28,7 @@ A shared core where KOSPI/KOSDAQ quant systems align on market rules in one plac
 <p align="center"><sub>Asymmetric upper/lower price limit skew by base-price band and securities transaction tax steps by effective date</sub></p>
 
 - **Upper and lower limits are asymmetric.** From a 154,200 KRW base price, limit-up is 200,000 KRW (+29.70%) and limit-down is 108,000 KRW (−29.96%). Across 130 `daily_bars` rows where rules diverge, the symmetric formula matched 25 rows while the asymmetric formula matched 105 ([empirical check](docs/guide.en.md#price-limits--empirical-verification)).
-- **Transaction taxes depend on the date.** Six steps from 0.25% in 2019 to 0.15% in 2025 and 0.20% in 2026. Cost functions take the trade date and apply that day's rate.
+- **Transaction taxes depend on the date.** Six steps from 0.25% in 2019 to 0.15% in 2025 and 0.20% in 2026. Cost functions take a date and apply that day's rate. The law goes by settlement date, so pass it for sales in the last two trading days before a rate change.
 - **Out-of-sample windows open once.** The run ledger locks OOS ranges in git, and final evaluation can be started only once per label. Retries are refused.
 
 ## Quick start
@@ -84,7 +84,7 @@ These are the pitfalls that quietly skew Korean backtests and order code. Each o
 | `stats/` | Deflated/Probabilistic Sharpe, t-haircut, purged walk-forward, bootstrap, fragility, selection bias, stratified matched control, `ic` |
 | `portfolio/` | `optimize` — constrained mean-variance optimization over the factor risk model (requires `[portfolio]` extra) |
 | `research/` | `run_sweep` (grid, parallel, cached), `optuna_search`, `evolve` (BIPOP CMAwM, generation protocol, paired racing, sealing) |
-| `runtime/` | Host guard, `start_run` ledger, OOS hard lock, `kqc` CLI (remote execution, `nightly`, `pins`) |
+| `runtime/` | Host guard (`start_run` and `run_sweep` run only on a server whose hostname is `simnode`), `start_run` ledger, OOS hard lock, `kqc` CLI (remote execution, `nightly`, `pins`) |
 
 Module dependencies and data flow are mapped in [ARCHITECTURE.md](ARCHITECTURE.md) (Korean), and environment variables are documented in [Configuration](docs/guide.en.md#configuration).
 

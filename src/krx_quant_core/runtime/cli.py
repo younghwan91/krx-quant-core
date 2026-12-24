@@ -363,7 +363,11 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kqc", description="simnode backtest run infrastructure")
     sub = p.add_subparsers(dest="cmd_name", required=True)
 
-    r = sub.add_parser("run", help="run a command on simnode at a pushed git sha")
+    r = sub.add_parser(
+        "run",
+        help="run a command on simnode at a pushed git sha",
+        usage="kqc run [-h] [--ref REF] repo -- command ...",
+    )
     r.add_argument("repo")
     r.add_argument("--ref", default="HEAD")
     r.set_defaults(func=_cmd_run, cmd=[])

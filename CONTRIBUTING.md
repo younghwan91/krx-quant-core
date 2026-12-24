@@ -47,7 +47,7 @@ uvx pre-commit run --all-files                      # ruff·YAML/TOML·병합 �
 
 ## 커밋과 PR
 
-1. `main` 에서 브랜치를 만듭니다(`feat/…`, `fix/…`, `docs/…`).
+1. `develop` 에서 브랜치를 만들고 PR 도 `develop` 으로 엽니다(`feat/…`, `fix/…`, `docs/…`).
 2. 커밋 메시지는 **영어 [Conventional Commits](https://www.conventionalcommits.org/)** 입니다(`fix(costs): use 2026 sell tax`). 본문에는 왜 바꿨는지 적어 주세요.
 3. 새 동작에는 테스트를 붙이고 위 명령이 통과하는지 확인한 뒤 PR 을 엽니다. 작고 한 가지 일만 하는 PR 이 빨리 머지됩니다.
 4. CI 가 통과해야 머지됩니다. 버전 올림·태그·PyPI 배포는 메인테이너가 합니다(PR 에서 `pyproject.toml` 버전을 바꾸지 마세요).

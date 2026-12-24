@@ -1,6 +1,6 @@
 # krx-quant-core 아키텍처
 
-코드(`src/krx_quant_core`, v0.9.0 기준 main)에서 직접 읽어 정리한 구조 문서다. 사용법·실측 근거·안전 규칙 상세는
+코드(`src/krx_quant_core`, v0.10.1 기준)에서 직접 읽어 정리한 구조 문서다. 사용법·실측 근거·안전 규칙 상세는
 [`docs/guide.md`](docs/guide.md), 모듈 소개는 [`README.md`](README.md), 설계 배경은 `docs/superpowers/specs/` 에 있다.
 
 ## 1. 요약과 위치
@@ -13,7 +13,7 @@
              │ market · costs · execution · risk · backtest(+lob) · data · stats · portfolio   │
              │ research(sweep/optuna/evolve) · runtime(kqc CLI)                                │
              └───────────────┬─────────────────────────────────────────────────────────────────┘
-   필수 의존: kiwoom-client>=0.4.0,<0.6 (호가단위 표 정본) · numpy · pandas
+   필수 의존: kiwoom-client>=0.4.0,<0.8 (호가단위 표 정본) · numpy · pandas
                              │  PyPI 에서 정확히 핀 (krx-quant-core==X.Y.Z)
         ┌────────────────────┼─────────────────────┬──────────────────────────────┐
      scalp-it            daytrade-it            swing-it              quant-airflow 이미지
@@ -36,6 +36,7 @@
 ```
 src/krx_quant_core/
 ├── __init__.py          __version__ 만 둔다(하위 패키지를 올리지 않는다)
+├── config.py            환경 변수 이름·기본값·접근자, CoreSettings (설정 환경 변수는 여기서만 읽는다)
 ├── _jit.py              njit(numba 있으면 cache=True·error_model="numpy"·nogil) / 없으면 원함수, div, HAVE_NUMBA
 ├── market/              시장 규칙 — 내부 의존 없음(kiwoom_client 만)
 │   ├── codes.py         Market, normalize_code, is_valid_code
@@ -319,7 +320,7 @@ SQL 은 패키지 안에서만 조립하고 값은 `sql_literal` 로 검증해 �
 
 ## 6. 불변 계약
 
-상세 근거와 사례는 [`docs/guide.md`](docs/guide.md)와 `CLAUDE.md` "바꾸기 전에 지킬 것"에 있다. 여기서는 어디서 지켜지는지만 적는다.
+상세 근거와 사례는 [`docs/guide.md`](docs/guide.md)와 `AGENTS.md` "바꾸기 전에 지킬 것"에 있다. 여기서는 어디서 지켜지는지만 적는다.
 
 - **수치 동일성.** 소비 레포가 바이트 동일을 증명하고 옮겨 왔다. 기존 함수의 출력을 바꾸는 변경은 새 옵션·새 함수로 내고
   기본값은 그대로 둔다(예: `load_daily_bars(session="all")` 기본, `OrderManager` 의 소비 레포 규약 스위치). 이식은 원본과의
