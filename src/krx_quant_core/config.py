@@ -19,8 +19,9 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 __all__ = [
@@ -197,6 +198,43 @@ def cache_root(environ: Mapping[str, str] | None = None) -> Path:
     return Path(_env(environ).get(CACHE_ENV, DEFAULT_CACHE_ROOT)).expanduser()
 
 
+#: libpq 가 DSN 을 해석하지 못할 때의 문구 — 이때 메시지에 DSN 전체나 조각이 그대로 실린다.
+_DSN_PARSE_ERROR = re.compile(r"connection info string|invalid dsn|invalid connection option|URI")
+
+
+def redact_dsn_error(exc: Exception, dsn: str) -> Exception:
+    """드라이버 접속 예외에 DSN·비밀번호가 실렸으면 가린 예외를, 아니면 ``exc`` 를 그대로.
+
+    libpq 는 해석하지 못한 DSN(예: ``postgresql+psycopg2://…``)을 비밀번호까지 메시지에 옮긴다. 그
+    메시지는 로그와 git 에 올라가는 ``RUNS.jsonl`` 의 ``error`` 로 나간다.
+
+    Args:
+        exc: 드라이버가 낸 예외.
+        dsn: 접속에 쓴 DSN.
+
+    Returns:
+        ``exc`` 또는 같은 타입의 가린 예외(호출부가 ``raise … from None``).
+    """
+    text = str(exc)
+    secrets = re.findall(r"password=([^\s&]+)", dsn)
+    if "://" in dsn and "@" in dsn:
+        userinfo = dsn.split("://", 1)[1].rsplit("@", 1)[0]
+        secrets.append(userinfo.partition(":")[2])
+    # 이스케이프 안 된 구분자가 있으면 비밀번호 조각이 포트·호스트로 읽혀 메시지에 나온다.
+    parts = [p for s in secrets for p in (s, *re.split(r"[@/:?#]", s)) if len(p) >= 3]
+    if not (dsn in text or _DSN_PARSE_ERROR.search(text) or any(p in text for p in parts)):
+        return exc
+    msg = (
+        f"cannot connect with {DSN_ENV} (driver message hidden: it quotes the connection string). "
+        "Use postgresql://user:password@host:port/db without a +driver suffix and "
+        "percent-encode special characters in the password"
+    )
+    try:
+        return type(exc)(msg)
+    except TypeError:
+        return RuntimeError(msg)
+
+
 @dataclass(frozen=True, slots=True)
 class CoreSettings:
     """모든 코어 설정을 한 번에 읽은 불변 스냅샷.
@@ -207,7 +245,7 @@ class CoreSettings:
 
     Attributes:
         numba_disabled: :func:`numba_disabled`. ``_jit`` 은 import 때 값을 이미 정했다.
-        dsn: :func:`db_dsn`.
+        dsn: :func:`db_dsn`. 비밀번호가 있어 ``repr`` 에서 뺀다(``asdict`` 에는 나온다).
         env_file: :func:`env_file`.
         data_root: :func:`data_root`.
         runs_root: :func:`runs_root_override`(``None`` 이면 레포 루트).
@@ -216,7 +254,7 @@ class CoreSettings:
     """
 
     numba_disabled: bool
-    dsn: str | None
+    dsn: str | None = field(repr=False)
     env_file: Path | None
     data_root: Path
     runs_root: str | None

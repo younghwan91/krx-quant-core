@@ -13,6 +13,8 @@ import os
 import re
 import subprocess
 import sys
+import traceback
+import types
 from pathlib import Path
 
 import pytest
@@ -411,4 +413,45 @@ def test_config_imports_stdlib_only():
             roots.add((node.module or "").split(".")[0])
         elif isinstance(node, ast.Import):
             roots.update(alias.name.split(".")[0] for alias in node.names)
-    assert roots <= {"__future__", "collections", "dataclasses", "os", "pathlib"}, roots
+    assert roots <= {"__future__", "collections", "dataclasses", "os", "pathlib", "re"}, roots
+
+
+# ── DSN 이 로그·git 에 새지 않는다 ─────────────────────────────────────────────────────────────
+
+_BAD_URL = "postgresql+psycopg2://u:FAKEPW@h/db"
+
+
+class _DriverError(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("dsn", "message"),
+    [
+        (_BAD_URL, f'missing "=" after "{_BAD_URL}" in connection info string'),
+        ("postgresql://u:FAKEPW/x@h/db", 'invalid integer value "FAKEPW" for option "port"'),
+        ("host=h password=FAKEPW x", 'missing "=" after "FAKEPW" in connection info string'),
+    ],
+)  # fmt: skip
+def test_connect_errors_never_quote_the_password(monkeypatch, caplog, dsn, message):
+    def connect(*_a, **_k):
+        raise _DriverError(message)
+
+    monkeypatch.setitem(sys.modules, "psycopg", types.SimpleNamespace(connect=connect))
+    monkeypatch.setenv(config.DSN_ENV, dsn)
+    with pytest.raises(_DriverError) as err:
+        db.connect()
+    assert "FAKEPW" not in "".join(traceback.format_exception(err.value))
+    with caplog.at_level("WARNING"):
+        assert runindex.upsert({"run_id": "r", "event": "start"}) is False
+    assert "index upsert failed" in caplog.text and "FAKEPW" not in caplog.text
+
+
+def test_ordinary_connect_errors_are_kept(monkeypatch):
+    original = _DriverError('connection to server at "h", port 5432 failed: Connection refused')
+    assert config.redact_dsn_error(original, "postgresql://u:FAKEPW@h/db") is original
+
+
+def test_core_settings_repr_hides_the_dsn():
+    got = config.CoreSettings.from_env({config.DSN_ENV: "postgresql://u:FAKEPW@h/db"})
+    assert "FAKEPW" not in repr(got) and got.dsn is not None

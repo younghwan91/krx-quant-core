@@ -101,7 +101,13 @@ def _connect() -> Any:
     except ImportError:
         log.debug("psycopg not installed — skipping kqc_runs index")
         return None
-    return psycopg.connect(dsn, connect_timeout=3)
+    try:
+        return psycopg.connect(dsn, connect_timeout=3)
+    except Exception as exc:
+        safe = config.redact_dsn_error(exc, dsn)
+        if safe is exc:
+            raise
+        raise safe from None
 
 
 #: 이 프로세스에서 이미 ``DDL`` 을 낸 DSN — :func:`upsert` 가 실행마다 DDL 을 다시 내지 않게
