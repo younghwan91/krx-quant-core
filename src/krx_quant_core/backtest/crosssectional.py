@@ -120,6 +120,7 @@ def rank_tilt_backtest(
     top_n: int = 0,
     age: np.ndarray | None = None,
     delisting_exit: bool = False,
+    flat_on_skip: bool = False,
 ) -> tuple[pd.DataFrame, PeriodSummary]:
     """순위 가중 달러중립(또는 롱온리 초과수익) 북, 측정 비용 차감.
 
@@ -152,6 +153,11 @@ def rank_tilt_backtest(
             — 생존 편향(AUDIT M3). ``True`` 면 진입가는 있는데 청산가가 없는 종목을 마지막 관측
             종가(정리매매 종료가)로 청산한 것으로 보고 북·벤치에 남긴다
             (:func:`staggered_tranche_backtest` 의 같은 이름 옵션과 같은 규칙).
+        flat_on_skip: 적격 종목이 ``min_names`` 미만인 리밸런스를 어떻게 셀지.
+
+            기본 ``False`` 는 기존 동작이다: 행 없이 건너뛰고 직전 북을 그대로 둔다 — 그 기간의
+            손익도, 청산·재진입 비용도 잡히지 않는다. ``True`` 면 북을 비운 것으로 보고 청산
+            회전율만 물린 행(``gross=0``)을 넣는다(첫 진입 전에는 넣지 않는다).
 
     Returns:
         ``(periods, summary)`` — periods 열은 ``date, gross, turnover, net``,
@@ -198,6 +204,11 @@ def rank_tilt_backtest(
         if adv_floor > 0:
             ok &= adv[:, t] >= adv_floor
         if ok.sum() < min_names:
+            if flat_on_skip and rows:
+                closing = float(np.abs(prev_w).sum())
+                rows.append({"date": dates[t], "gross": 0.0, "turnover": closing,
+                             "net": -closing * cost_one_way})
+                prev_w = np.zeros(C.shape[0])
             t += horizon
             continue
         idx = np.where(ok)[0]

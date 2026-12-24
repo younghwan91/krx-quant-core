@@ -13,6 +13,7 @@ from krx_quant_core.stats.metrics import (
     cagr,
     max_drawdown,
     newey_west_t,
+    paired_date_bootstrap,
     quantile_summary,
     regime_buckets,
     spearman,
@@ -108,3 +109,24 @@ def test_regime_buckets_remainder_goes_to_last_bucket():
 def test_regime_buckets_zero_mean_is_not_positive():
     out = regime_buckets(pd.Series([0.0, 0.0]), n=2)
     assert [b["positive"] for b in out] == [False, False]
+
+
+@pytest.mark.parametrize("value", [0.001, 0.1, -0.0023])
+def test_constant_series_has_no_t_or_sharpe(value):
+    """상수열의 반올림 잔차가 1e15 짜리 t 로 나오면 안 된다."""
+    x = np.full(10, value)
+    mean, t = newey_west_t(x, 2)
+    assert mean == pytest.approx(value) and math.isnan(t)
+    got = summarize_periods(pd.DataFrame({"net": x, "turnover": 0.0}), 5)
+    assert math.isnan(got["sharpe"]) and math.isnan(got["t_stat"])
+
+
+def test_paired_date_bootstrap_undefined_cases_are_nan():
+    def frame(v):
+        return pd.DataFrame({"date": range(len(v)), "mean_excess": v})
+
+    one = paired_date_bootstrap(frame([0.02]), frame([0.01]))
+    assert one["mean_diff"] == pytest.approx(0.01) and one["n_dates"] == 1
+    assert all(math.isnan(one[k]) for k in ("ci_low", "ci_high", "p_greater"))
+    nan = paired_date_bootstrap(frame([0.02, np.nan, 0.03]), frame([0.01] * 3))
+    assert math.isnan(nan["p_greater"]) and math.isnan(nan["mean_diff"])

@@ -335,3 +335,11 @@ def test_fold_consistency_output_unchanged_shape():
     assert list(ok) == ["valid", "bent", "rows"]
     assert list(ok["rows"][0]) == ["fold", "status", "theta", "base", "sel", "bent"]
     assert ok["rows"][0]["status"] == "ok" and isinstance(ok["rows"][0]["bent"], bool)
+
+
+def test_purge_drops_trades_that_are_still_open():
+    """청산일이 NaT(아직 보유 중)면 TEST 창까지 이어질 수 있어 TRAIN 에 두지 않는다."""
+    fold = Fold("2019-01-01", "2020-01-01", "2020-01-01", "2021-01-01")
+    entries = np.array(["2019-12-20", "2019-12-20", "2019-06-01"])
+    exits = np.array(["2020-01-10", "NaT", "2019-06-10"], dtype="datetime64[D]")
+    assert purge_embargo(entries, fold, exit_dates=exits).train.tolist() == [False, False, True]
