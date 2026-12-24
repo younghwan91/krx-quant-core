@@ -502,3 +502,19 @@ def test_staggered_entry_lag_negative_raises():
     C, V, sig, dates = _panels(0, nD=200)
     with pytest.raises(ValueError, match="entry_lag"):
         cs.staggered_tranche_backtest(C, V, sig, dates, entry_lag=-1)
+
+
+def test_flat_on_skip_books_the_exit_cost():
+    """적격 종목이 모자란 리밸런스 — 기본은 행 없이 지나가고, 옵션은 청산 비용을 물린다."""
+    n, d = 40, 26
+    close = np.full((n, d), 100.0)
+    signal = np.tile(np.arange(n, dtype=float)[:, None], (1, d))
+    signal[:15, 5] = np.nan
+    args = (close, np.ones((n, d)), signal, list(range(d)))
+    kw = {"horizon": 5, "adv_floor": 0.0, "start_index": 0, "cost_one_way": 0.001}
+    base, _ = cs.rank_tilt_backtest(*args, **kw)
+    flat, _ = cs.rank_tilt_backtest(*args, flat_on_skip=True, **kw)
+    assert base["date"].tolist() == [0, 10, 15] and base["turnover"].iloc[1] == 0.0
+    assert flat["date"].tolist() == [0, 5, 10, 15]
+    assert flat["turnover"].tolist() == pytest.approx([1.0, 1.0, 1.0, 0.0])
+    assert flat["net"].iloc[1] == pytest.approx(-0.001)

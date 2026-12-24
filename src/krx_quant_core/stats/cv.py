@@ -223,7 +223,8 @@ def purge_embargo(
     폴드는 ``train_hi == test_lo`` 로 인접한다. 경계 직전 진입해 며칠 보유한 트레이드는
     진입일로는 TRAIN 이지만 **실현은 TEST 창 안**이라 라벨이 겹친다. 그걸 TRAIN 에서 걷어낸다.
 
-      - **PURGE**: ``exit_date >= test_lo`` 인 TRAIN 트레이드 제거.
+      - **PURGE**: ``exit_date >= test_lo`` 인 TRAIN 트레이드 제거. 청산일이 NaT 면 아직 열린
+        트레이드라 TEST 창까지 이어진다고 보고 함께 제거.
       - **EMBARGO**: ``[test_lo - embargo_days, test_lo)`` 에 진입한 TRAIN 트레이드 제거
         (TRAIN-앞-TEST 기하에 맞춘 AFML embargo 의 대칭형).
 
@@ -253,7 +254,7 @@ def purge_embargo(
 
     # PURGE: 실현이 TEST 창으로 넘어가는(exit >= test_lo) TRAIN 트레이드 제거.
     exits = resolve_exit_dates(entry_dates, exit_dates=exit_dates, max_hold=max_hold)
-    train = train & ~(exits >= test_lo)
+    train = train & ~((exits >= test_lo) | np.isnat(exits))
 
     # EMBARGO: [test_lo - embargo_days, test_lo) 진입 TRAIN 제거(테스트셋 앞 완충).
     if int(embargo_days) > 0:

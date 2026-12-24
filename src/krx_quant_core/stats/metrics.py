@@ -123,7 +123,7 @@ def newey_west_t(x: np.ndarray, lag: int) -> tuple[float, float]:
         lag: Bartlett 커널 lag.
 
     Returns:
-        ``(평균, HAC t)``. 표본이 ``lag + 2`` 미만이면 NaN 쌍.
+        ``(평균, HAC t)``. 표본이 ``lag + 2`` 미만이면 NaN 쌍, 분산이 없으면(상수열) t 만 NaN.
     """
     x = np.asarray(x, float)
     x = x[np.isfinite(x)]
@@ -133,6 +133,8 @@ def newey_west_t(x: np.ndarray, lag: int) -> tuple[float, float]:
     mu = x.mean()
     d = x - mu
     var = (d @ d) / n
+    if np.sqrt(var) < _DEGENERATE_STD:  # 상수열 — 반올림 잔차로 t 가 1e15 로 튄다
+        return float(mu), float("nan")
     for k in range(1, lag + 1):
         var += 2 * (1 - k / (lag + 1)) * ((d[k:] @ d[:-k]) / n)
     se = np.sqrt(var / n)
@@ -158,6 +160,8 @@ def summarize_periods(periods: pd.DataFrame, horizon: int) -> PeriodSummary:
     net = periods["net"].to_numpy()
     per_year = _TRADING_DAYS_PER_YEAR / horizon
     std = net.std()
+    if std < _DEGENERATE_STD:  # 상수열 — ann_sharpe 와 같은 문턱
+        std = 0.0
     ann = (1 + net.mean()) ** per_year - 1
     wins = net[net > 0]
     losses = net[net < 0]
@@ -197,6 +201,9 @@ def spearman(a: pd.Series, b: pd.Series) -> float:
 
 def quantile_summary(merged: pd.DataFrame, quantiles: int) -> pd.DataFrame:
     """점수 분위별 평균 선행수익·적중률 (Q1 = 최고 점수). ``score``·``fwd_ret`` 열 필요.
+
+    ``fwd_ret`` 이 NaN 인 행은 ``n`` 과 ``hit_rate`` 분모에 들어가고 ``mean_fwd`` 에서만 빠진다 —
+    적중률이 관측된 수익만의 값이어야 하면 NaN 행을 먼저 뺀다.
 
     Args:
         merged: ``score``·``fwd_ret`` 열을 가진 프레임.
@@ -337,7 +344,8 @@ def paired_date_bootstrap(
 
     Returns:
         ``mean_diff`` (관측 평균 차이), ``ci_low``/``ci_high`` (95% 신뢰구간),
-        ``p_greater`` (부트스트랩 표본 중 차이가 0 초과인 비율), ``n_dates``.
+        ``p_greater`` (부트스트랩 표본 중 차이가 0 초과인 비율), ``n_dates``. 공통 날짜가 하루뿐이면
+        재표본할 것이 없어 CI·``p_greater`` 가 NaN, 차이에 NaN 이 있으면 전부 NaN 이다.
 
     Raises:
         ValueError: 공통 날짜가 없을 때 — 폴드가 어긋났다는 뜻이라 조용히 NaN 을 내지 않는다.
@@ -348,6 +356,10 @@ def paired_date_bootstrap(
     if n == 0:
         raise ValueError("두 층의 공통 날짜가 없다 — 폴드가 어긋났다")
 
+    if n < 2 or np.isnan(diff).any():
+        nan = float("nan")
+        return {"mean_diff": float(diff.mean()), "ci_low": nan, "ci_high": nan,
+                "p_greater": nan, "n_dates": int(n)}
     rng = np.random.default_rng(seed)
     means = diff[rng.integers(0, n, size=(n_boot, n))].mean(axis=1)
     return {
