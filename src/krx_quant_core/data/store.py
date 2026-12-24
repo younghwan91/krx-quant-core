@@ -227,6 +227,16 @@ class ColumnStore:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
+    def forget(self, key: str) -> None:
+        """키를 "캐시 없음"으로 되돌린다. :meth:`lock` 을 잡은 채 부른다.
+
+        ``meta.json`` 만 지운다 — 읽는 중인 독자가 연 열 파일은 다음 쓰기 때 정리된다.
+
+        Args:
+            key: 캐시 키.
+        """
+        (self.path(key) / "meta.json").unlink(missing_ok=True)
+
     def write(
         self,
         key: str,

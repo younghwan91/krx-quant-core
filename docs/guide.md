@@ -304,7 +304,7 @@ simnode 실측(2026-10-07 하루치, 콜드 → 웜): 틱 190만 행 5.4s → 1m
 정규장 값이 아니다. 다음 날 가격제한 기준가는 **정규장** 종가다. 분봉 일부도 권리락·병합이 소급된 값으로 재수집돼 있다.
 
 ```python
-mb = D.load_minute_bars(date(2026, 10, 8), session="regular")    # 09:00~15:32 봉만
+mb = D.load_minute_bars(date(2026, 10, 8), session="regular")    # 09:00~15:32 봉만(마감이 늦은 수능일은 ~16:32)
 bars = D.load_daily_bars("2026-09-01", "2026-10-12", session="regular")  # 09-14~ 행을 분봉 정규장 집계로
 bp = D.base_price(date(2026, 10, 12), ["005930"])                 # base 262,000 (일봉 종가 263,000)
 limit_up_price(bp.base[0])                                       # 340,500 — 일봉 종가로는 341,500

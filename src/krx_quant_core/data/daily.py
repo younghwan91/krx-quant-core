@@ -40,6 +40,7 @@ import warnings
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from typing import Any, Literal
 
 import numpy as np
@@ -58,7 +59,16 @@ from .db import (
     is_postgres,
     sql_literal,
 )
-from .intraday import AFTERMARKET_START, REGULAR_FIRST_BAR, REGULAR_LAST_BAR, TS_UNIT, _today_kst
+from .intraday import (
+    AFTERMARKET_START,
+    CLOSE_AUCTION_GAP,
+    DELAYED_LAST_BAR,
+    REGULAR_FIRST_BAR,
+    REGULAR_LAST_BAR,
+    TS_UNIT,
+    _today_kst,
+    is_delayed_close,
+)
 from .store import ColumnStore
 
 __all__ = [
@@ -293,7 +303,8 @@ def load_daily_bars(
         fingerprint_closed_years: ``True``(기본) 면 캐시가 있어도 연도마다 지문 쿼리를 낸다(수정주가
             재계산이 지난 해까지 바꾸므로 의도된 동작). ``False`` 는 **옵트인** — 오늘(KST) 이전
             연도는 캐시가 있으면 지문 없이 그대로 쓴다(감사 L12). 지난 해의 소급 수정을 못 보므로
-            분할·병합 직후에는 쓰지 않는다. 캐시가 없는 해와 올해는 늘 지문을 본다.
+            분할·병합 직후에는 쓰지 않는다. 캐시가 없는 해, 올해, 그 해가 끝나기 전에 만든 캐시는
+            지문을 본다.
 
     ``session="regular"`` 보정 규칙:
 
@@ -358,28 +369,44 @@ def load_daily_bars(
                 continue
             ylo, yhi = date(y, 1, 1), date(y, 12, 31)
             key = str(y)
+            info = (cache.meta(key) or {}).get("info", {})
             if (
                 not fingerprint_closed_years
                 and y < this_year
                 and cache.has(key, (*want, "codes"))
-                and (cache.meta(key) or {}).get("info", {}).get("fingerprint") is not None
+                and info.get("fingerprint") is not None
+                and info.get("table", cache.dataset) == table
+                # 그 해가 끝난 **뒤에** 맞춰 본 캐시만 — 연중에 만든 캐시는 남은 날이 빠져 있다.
+                and str(info.get("checked", "")) > yhi.isoformat()
             ):
                 # 옵트인: 지난 해는 지문 쿼리 없이 캐시 그대로(감사 L12).
                 out.append(cache.read(key, want, mmap=True, heap=("codes",)))
                 continue
             fp = _cache_fingerprint(c, table, ylo, yhi)
-            meta = cache.meta(key) or {}
-            if not (
-                cache.has(key, (*want, "codes")) and meta.get("info", {}).get("fingerprint") == fp
-            ):
+            today = _today_kst().isoformat()
+
+            def fits(info: dict[str, Any], fp: list[Any] = fp) -> bool:
+                """캐시가 이 테이블의 지금 지문과 맞는가(표 이름이 없던 옛 캐시는 store 이름)."""
+                assert cache is not None
+                same_table = info.get("table", cache.dataset) == table
+                return same_table and info.get("fingerprint") == fp
+
+            info = (cache.meta(key) or {}).get("info", {})
+            if cache.has(key, (*want, "codes")) and fits(info):
+                if not fingerprint_closed_years and y < this_year:
+                    # 다음부터 지문을 건너뛸 수 있게 "해가 끝난 뒤 확인함"을 남긴다.
+                    with cache.lock(key):
+                        if fits((cache.meta(key) or {}).get("info", {})):
+                            cache.write(key, {}, info={"checked": today}, locked=True)
+            else:
                 with cache.lock(key):  # 워커 여럿이 같은 해를 동시에 받지 않게 잠근 채 다시 확인
-                    meta = cache.meta(key) or {}
-                    if meta.get("info", {}).get("fingerprint") != fp:
+                    if not fits((cache.meta(key) or {}).get("info", {})):
                         parts = _fetch(c, table, ylo, yhi)
                         rows = {k: v for k, v in parts.items() if k != "codes"}
                         # 새 날짜가 붙으면 행 수가 바뀐다 — 새 세대로 통째 교체.
                         cache.write(
-                            key, rows, aux={"codes": parts["codes"]}, info={"fingerprint": fp},
+                            key, rows, aux={"codes": parts["codes"]},
+                            info={"fingerprint": fp, "table": table, "checked": today},
                             replace=True, locked=True,
                         )  # fmt: skip
             # 한 호출로 — codes 와 code_idx 가 같은 세대에서 와야 종목 라벨이 맞는다(감사 D9).
@@ -695,18 +722,44 @@ _SESSION_SQL = (
 _SESSION_COLUMNS = ("code", "open", "high", "low", "close", "volume", "trade_value", "last_ts")
 
 
-def _session_sql(day: date, codes: Sequence[str] | None) -> str:
+def _last_regular_bar(conn: Any, day: date) -> dtime:
+    """``day`` 의 정규장 마지막 분봉 — 평소 15:32, 마감이 1시간 늦은 날(수능)은 16:32.
+
+    전 종목 분봉으로 판정한다(:func:`~.intraday.is_delayed_close`).
+
+    Args:
+        conn: DB 연결.
+        day: 그날.
+
+    Returns:
+        마지막 봉 시작 시각(포함).
+    """
+    lo, hi = (sql_literal(datetime.combine(day, t)) for t in CLOSE_AUCTION_GAP)
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT count(*), count(DISTINCT code) FROM minute_bars "
+            f"WHERE ts >= {lo} AND ts <= {hi}"
+        )
+        rows, codes = cur.fetchone()
+    finally:
+        cur.close()
+    return DELAYED_LAST_BAR if is_delayed_close(int(rows), int(codes)) else REGULAR_LAST_BAR
+
+
+def _session_sql(day: date, codes: Sequence[str] | None, last: dtime = REGULAR_LAST_BAR) -> str:
     """``day`` 하루 분봉 정규장 집계 SQL(:data:`_SESSION_SQL`).
 
     Args:
         day: 집계할 날.
         codes: 이 종목만(``None`` 이면 전 종목).
+        last: 정규장 마지막 분봉(:func:`_last_regular_bar`).
 
     Returns:
         ``SELECT`` 문.
     """
     lo = datetime.combine(day, REGULAR_FIRST_BAR)
-    hi = datetime.combine(day, REGULAR_LAST_BAR)
+    hi = datetime.combine(day, last)
     span = "{t}.ts >= " + sql_literal(lo) + " AND {t}.ts <= " + sql_literal(hi)
     where = span.format(t="minute_bars")
     if codes is not None:
@@ -728,6 +781,8 @@ def _session_day(
 ) -> pd.DataFrame:
     """``day`` 하루 분봉 정규장 집계(:data:`_SESSION_SQL`)를 DB(또는 옵트인 캐시)에서 받는다.
 
+    마감 지연일은 캐시하지 않는다 — 지문(:func:`_session_fingerprints`)이 15:32 까지만 본다.
+
     ``cache`` 가 있으면 그날 **전 종목** 집계의 COPY CSV 바이트를 날짜 키로 두고, 저장한 지문이
     ``fingerprint`` 와 다를 때만 다시 받는다(:func:`_session_fingerprints`, 감사 M10). ``codes`` 는
     그 바이트에서 줄을 골라낸다 — 종목별 집계는 다른 종목과 무관하므로 ``code IN`` 쿼리 결과와 같은
@@ -743,9 +798,10 @@ def _session_day(
     Returns:
         ``code``·``date``·OHLC·``volume``·``trade_value``(원)·``last_ts`` 프레임.
     """
-    if cache is None:
+    last = _last_regular_bar(conn, day)
+    if cache is None or last != REGULAR_LAST_BAR:
         df = fetch_frame(
-            conn, _session_sql(day, codes), _SESSION_COLUMNS, dtypes=_SESSION_DTYPES,
+            conn, _session_sql(day, codes, last), _SESSION_COLUMNS, dtypes=_SESSION_DTYPES,
             timestamps=("last_ts",),
         )  # fmt: skip
     else:
@@ -1122,6 +1178,8 @@ def base_price(
             ms = _session_day(c, prev, sel)
             tod = ms["last_ts"] - ms["last_ts"].dt.normalize()
             cut = pd.Timedelta(hours=REGULAR_CLOSE.hour, minutes=REGULAR_CLOSE.minute)
+            if _last_regular_bar(c, prev) != REGULAR_LAST_BAR:
+                cut += pd.Timedelta(hours=1)  # 수능일 — 종가 단일가가 16:30
             ms = ms[(tod >= cut).to_numpy()].reset_index(drop=True)
             raw = _rows_on(c, "daily_bars_raw", prev, ("open",), sel)
             o_r = ms["code"].map(raw.set_index("code")["open"]).to_numpy(np.float64)
@@ -1211,8 +1269,11 @@ def _restore_close(
     hi = end + timedelta(days=20)  # 다음 거래일(연휴 포함)이 들어올 만큼
     span = f"date >= {sql_literal(lo)} AND date <= {sql_literal(hi)}"
     sessions = fetch_frame(
-        conn, f"SELECT DISTINCT date FROM supply_demand WHERE {span} ORDER BY 1", ("date",),
-        timestamps=("date",),
+        conn,
+        # 수급표만 보면 그 표 적재가 빠진 날 이틀 뒤가 "다음 거래일"이 되어 하루 틀린 종가가 나온다.
+        f"SELECT DISTINCT date FROM supply_demand WHERE {span} "
+        f"UNION SELECT DISTINCT date FROM daily_bars WHERE {span} ORDER BY 1",
+        ("date",), timestamps=("date",),
     )["date"].to_numpy("datetime64[D]")  # fmt: skip
     sel = sorted(set(map(str, codes)))
     sd = fetch_frame(
@@ -1504,7 +1565,8 @@ def trading_calendar(
     """
     s = _as_day(start)
     t = today or _today_kst()
-    memo = _CAL_MEMO.get((s, t))
+    # store=False 는 "지금 이 연결의 DB" 를 달라는 뜻이다 — 다른 DB 로 채운 메모를 주지 않는다.
+    memo = _CAL_MEMO.get((s, t)) if store is not False else None
     if memo is not None and time.monotonic() < memo[1]:
         return memo[0]
     cache: ColumnStore | None
@@ -1548,7 +1610,8 @@ def trading_calendar(
     stale_before = t - timedelta(days=_CAL_DISK_KEEP_DAYS)
     for k in [k for k in _CAL_MEMO if k[0] == s and k[1] < stale_before]:
         del _CAL_MEMO[k]
-    _CAL_MEMO[(s, t)] = (cal, math.inf if fresh else time.monotonic() + _STALE_TTL)
+    if store is not False:
+        _CAL_MEMO[(s, t)] = (cal, math.inf if fresh else time.monotonic() + _STALE_TTL)
     return cal
 
 
