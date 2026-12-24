@@ -109,3 +109,9 @@ def test_sdist_allowlist(cr, tmp_path):
         "sdist 에 허용 밖 항목: .claude",
         "sdist 에 허용 밖 항목: CLAUDE.md",
     ]
+
+
+def test_english_readme_install_line_is_checked(cr, tmp_path):
+    root = _fake_repo(tmp_path)
+    (root / "README.en.md").write_text("pip install krx-quant-core==1.2.2\n", encoding="utf-8")
+    assert cr.check_versions(root) == ["README.en.md: 1.2.2 != pyproject 1.2.3"]

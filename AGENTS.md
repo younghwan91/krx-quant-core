@@ -57,8 +57,8 @@ numba 경로와 폴백이 **같은 골든**을 통과해야 한다. `typecheck`(
 ## 릴리스 (= 소비 레포에 영향이 가는 유일한 길)
 
 1. `develop` 에서 `release/x.y.z` 를 만들어 버전 올림 커밋: `pyproject.toml` `version`, `src/krx_quant_core/__init__.py` `__version__`,
-   `README.md` 설치 줄(`==X.Y.Z`·`@vX.Y.Z`), `uv lock` — 네 곳을 같이 바꾼다(예: 830f1c2, fe3860f).
-   `python scripts/check_release.py` 가 네 곳을 대조한다(테스트·CI `release-check` 도 같은 검사 — v0.2.0~v0.4.2 가
+   `README.md`·`README.en.md` 설치 줄(`==X.Y.Z`·`@vX.Y.Z`), `uv lock` — 모두 같이 바꾼다(예: 830f1c2, fe3860f).
+   `python scripts/check_release.py` 가 전부 대조한다(테스트·CI `release-check` 도 같은 검사 — v0.2.0~v0.4.2 가
    `__version__` 0.1.1 로 나간 사고 때문).
 2. main 으로 머지 커밋 머지한 뒤 main 에서 `git tag -a vX.Y.Z -m "..."` → `git push origin vX.Y.Z` → `publish.yml` 이 PyPI 에 올린다. **되돌릴 수 없다** —
    사용자가 배포를 지시했을 때만. publish.yml 은 올리기 전에 태그가 main 위인지·태그=버전·테스트(numba/폴백 둘 다)·

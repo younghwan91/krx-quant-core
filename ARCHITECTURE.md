@@ -27,7 +27,7 @@
             ─▶ scripts/check_release.py (네 곳 대조, CI release-check 잡과 같은 검사)
             ─▶ git tag -a vX.Y.Z (main 위) ─▶ publish.yml
                    verify: 태그가 origin/main 조상인가 · check_release.py --tag · pytest × {[dev,fast,portfolio], [dev]}
-                   publish: sdist 허용 목록 확인 후 PyPI 업로드 (되돌릴 수 없음)
+                   build: 빌드·sdist 허용 목록 확인 → publish: PyPI 업로드 (되돌릴 수 없음)
             ─▶ 소비 레포마다 핀 + uv lock PR ─▶ `kqc pins` green
 ```
 
