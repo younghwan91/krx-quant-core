@@ -28,7 +28,7 @@
 | `BALANCE_API_ID` | `"kt00018"` (`:118`) | 조회 확인. |
 | `PRICE_API_ID` | `"ka10001"` (`:120`) | 조회 확인. |
 | `UNFILLED_API_ID` | `"ka10075"` (`:122`) | 조회 확인(판별 필드는 미확인 — `kiwoom_broker.py`). |
-| `BALANCE_ROWS_KEY` | `"acnt_evlt_remn_indv_tot"` (`:126`) | `stk_cd` 는 `"A041830"` 형식. |
+| `BALANCE_ROWS_KEY` | `"acnt_evlt_remn_indv_tot"` (`:126`) | `stk_cd` 는 `"A005930"` 형식. |
 | `UNFILLED_ROWS_KEY` | `"oso"` (`:128`) | |
 | `TRDE_TP_LIMIT` | `"0"` (`:132`) | 실주문 확인(`"00"` 아님). |
 | `TRDE_TP_MARKET` | `"03"` (`:134`) | **미확인**. daytrade-it 값 보존. |

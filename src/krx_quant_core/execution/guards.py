@@ -17,7 +17,7 @@ scalp-it ``adapters/kiwoom_order.py`` 의 ``OrderGuardConfig`` 와
 4. 가격 — 0 이하 → 참조가 대비 밴드
 5. 일일 횟수 — 총량 → 종목당
 
-계좌 보유 종목(scalp-it 의 인바디·GS·심텍)은 코어에 박지 않는다. 대신
+어느 계좌의 보유 종목이든 코어에 박지 않는다 — 계좌마다 다르고 공개할 정보도 아니다. 대신
 :attr:`OrderGuardConfig.always_blocked` 클래스 변수로 받는다 — scalp-it 은
 ``always_blocked = HELD_STOCK_CODES`` 인 서브클래스를 두면 기본 생성·병합 결과가
 원본과 정확히 같다.
