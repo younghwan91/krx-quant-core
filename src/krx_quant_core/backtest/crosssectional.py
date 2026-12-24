@@ -82,6 +82,27 @@ def _trailing_adv(V: np.ndarray, nD: int, adv_window: int, like: np.ndarray) -> 
     return adv
 
 
+def _adv_column(V: np.ndarray, t: int, adv_window: int, like: np.ndarray) -> np.ndarray:
+    """:func:`_trailing_adv` 의 ``t`` 열만 — 리밸런스일 몇십 개에 전체 패널을 만들지 않는다.
+
+    같은 모양의 창 뷰를 줄여 합산 순서가 같다(비트 동일).
+
+    Args:
+        V: ``code × date`` 거래대금 패널.
+        t: 열 인덱스(0 이상).
+        adv_window: 평균 창(거래일 수).
+        like: 결과 dtype 을 따를 패널.
+
+    Returns:
+        종목별 ADV. 창이 안 차면 NaN.
+    """
+    out = np.full_like(like[:, 0], np.nan)
+    if 0 < adv_window <= t:
+        w = sliding_window_view(V[:, t - adv_window : t], adv_window, axis=1)
+        out[:] = np.nanmean(w, axis=2)[:, 0]
+    return out
+
+
 def _delisting_fill(
     ret: np.ndarray, C: np.ndarray, C_ff: np.ndarray, t0: int, t1: int
 ) -> np.ndarray:
@@ -170,7 +191,6 @@ def rank_tilt_backtest(
         age = np.full_like(yoy, np.nan)
     nD = len(dates)
 
-    adv = _trailing_adv(V, nD, adv_window, C)
     # 폐지 청산가: 각 시점까지의 마지막 관측 종가. 꺼져 있으면 안 만든다(기본 경로 그대로).
     C_ff = _ffill_axis1_nb(np.asarray(C, dtype=np.float64)) if delisting_exit else None
 
@@ -202,7 +222,7 @@ def rank_tilt_backtest(
         ret = fwd(t + 1, horizon)  # t+1 진입 — 같은 종가 look-ahead 방지
         ok &= np.isfinite(ret)
         if adv_floor > 0:
-            ok &= adv[:, t] >= adv_floor
+            ok &= _adv_column(V, t, adv_window, C) >= adv_floor
         if ok.sum() < min_names:
             if flat_on_skip and rows:
                 closing = float(np.abs(prev_w).sum())
@@ -304,7 +324,6 @@ def staggered_tranche_backtest(
     V = trade_value
     sig_m = signal
     nD = len(dates)
-    adv = _trailing_adv(V, nD, adv_window, C)
     n_tranches = max(1, horizon // step)
     capm = cap_array
 
@@ -328,7 +347,7 @@ def staggered_tranche_backtest(
         cached = _elig_cache.get(t)
         if cached is not None:
             return cached
-        ok = np.isfinite(sig_m[:, t]) & (adv[:, t] >= adv_floor)
+        ok = np.isfinite(sig_m[:, t]) & (_adv_column(V, t, adv_window, C) >= adv_floor)
         if capm is not None and cap_rank is not None:
             liq = np.where(ok & np.isfinite(capm[:, t]))[0]
             order = liq[np.argsort(-capm[liq, t])]  # 시총 내림차순
@@ -441,7 +460,7 @@ def rank_ic(
     if age is None:
         age = np.full_like(yoy, np.nan)
     nD = len(dates)
-    adv = _trailing_adv(V, nD, adv_window, C)
+    adv = _trailing_adv(V, nD, adv_window, C) if adv_floor > 0 else None
     C_ff = _ffill_axis1_nb(np.asarray(C, dtype=np.float64)) if delisting_exit else None
 
     ics: list[float] = []
@@ -451,7 +470,7 @@ def rank_ic(
         if fresh_days > 0:
             sig = np.where(age[:, t] <= fresh_days, sig, np.nan)
         ok = np.isfinite(sig)
-        if adv_floor > 0:
+        if adv is not None:
             ok &= adv[:, t] >= adv_floor
         ret = C[:, t + 1 + horizon] / C[:, t + 1] - 1.0
         if C_ff is not None:

@@ -200,3 +200,54 @@ def test_beta_recovers_known_beta_and_no_lookahead():
 def test_refuses_aftermarket_window():
     with pytest.raises(ValueError, match="애프터마켓"):
         ri.load_risk_inputs(date(2026, 1, 1), date(2026, 10, 1), conn=object())
+
+
+def _old_beta_resid_vol(ret, mkt):
+    """블록으로 나누기 전 구현을 얼린 대조본."""
+    n, t_len = ret.shape
+    beta = np.full((n, t_len), np.nan)
+    rvol = np.full((n, t_len), np.nan)
+    lam = 0.5 ** (1.0 / ri.BETA_HALF_LIFE)
+    w_full = lam ** np.arange(ri.BETA_WINDOW - 1, -1, -1, dtype=np.float64)
+    for t in range(ri.BETA_WINDOW, t_len):
+        r = ret[:, t - ri.BETA_WINDOW + 1 : t + 1]
+        m = mkt[t - ri.BETA_WINDOW + 1 : t + 1]
+        ok = np.isfinite(r) & np.isfinite(m)[None, :]
+        w = np.where(ok, w_full[None, :], 0.0)
+        sw = w.sum(1)
+        nobs = ok.sum(1)
+        mm = np.where(ok, m[None, :], 0.0)
+        rr = np.where(ok, r, 0.0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            mbar = (w * mm).sum(1) / sw
+            rbar = (w * rr).sum(1) / sw
+            cov = (w * (mm - mbar[:, None]) * (rr - rbar[:, None])).sum(1) / sw
+            var = (w * (mm - mbar[:, None]) ** 2).sum(1) / sw
+            b = cov / var
+        b[nobs < ri.BETA_MIN_OBS] = np.nan
+        beta[:, t] = b
+        tail = slice(ri.BETA_WINDOW - ri.RESID_WINDOW, ri.BETA_WINDOW)
+        res = rr[:, tail] - b[:, None] * mm[:, tail]
+        okt = ok[:, tail]
+        cnt = okt.sum(1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            mu = np.where(okt, res, 0.0).sum(1) / cnt
+            sd = np.sqrt(np.where(okt, (res - mu[:, None]) ** 2, 0.0).sum(1) / (cnt - 1))
+        sd[cnt < ri.RESID_WINDOW // 2] = np.nan
+        rvol[:, t] = sd
+    return beta, rvol
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_beta_blocks_are_bit_identical_to_the_unblocked_version(order):
+    rng = np.random.default_rng(7)
+    n = ri._BETA_ROW_CHUNK * 2 + 5  # 마지막 블록이 덜 찬 경우까지
+    ret = rng.normal(0, 0.03, (n, ri.BETA_WINDOW + 12))
+    ret[rng.random(ret.shape) < 0.05] = np.nan
+    ret[3] = np.nan
+    mkt = rng.normal(0, 0.01, ret.shape[1])
+    mkt[40] = np.nan
+    ret = np.asarray(ret, order=order)
+    for got, want in zip(ri._beta_resid_vol(ret, mkt), _old_beta_resid_vol(ret, mkt), strict=True):
+        assert np.isfinite(want).any()
+        np.testing.assert_array_equal(got, want)

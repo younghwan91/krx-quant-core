@@ -86,3 +86,14 @@ def test_rank_buckets_per_date_and_labels():
     assert lab.iloc[1] == "top" and lab.iloc[0] == "bottom"
     with pytest.raises(ValueError):
         D.rank_buckets(f, "v", n=2, labels=["x"])
+
+
+def test_monthly_share_matches_period_grouping_and_drops_nat():
+    rng = np.random.default_rng(3)
+    days = pd.Series(pd.date_range("2024-11-01", periods=140, freq="D").repeat(3))
+    f = pd.DataFrame({"date": days, "intraday_bp": rng.normal(0, 40, len(days))})
+    f.loc[[5, 200], "date"] = pd.NaT
+    want = f["intraday_bp"].groupby(f["date"].dt.to_period("M").to_numpy()).mean()
+    got = D.drift_summary(f).iloc[0]
+    assert got["n_months"] == len(want) == 5
+    assert got["neg_month_share"] == float((want < 0).mean())
