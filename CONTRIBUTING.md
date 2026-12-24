@@ -31,7 +31,7 @@ CI 는 3.11~3.13 에서 `[dev,fast]` 와 numba 없는 `[dev]` 를 따로 돌립�
 
 ```bash
 uv run --with mypy==2.4.1 mypy src/krx_quant_core   # CI typecheck 잡과 같은 버전·설정(pyproject [tool.mypy])
-uvx pre-commit run --all-files                      # ruff·YAML/TOML·병합 충돌 표시·버전 네 곳 검사
+uvx pre-commit run --all-files                      # ruff·YAML/TOML·병합 충돌 표시·버전 일치 검사
 ```
 
 - mypy 는 프로젝트 의존성(numpy·pandas·kiwoom-client)을 읽어야 해서 `uvx mypy` 가 아니라 `uv run --with` 로 돌립니다.

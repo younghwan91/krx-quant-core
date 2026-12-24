@@ -167,6 +167,20 @@ CLOSE_AUCTION_GAP = (dtime(15, 21), dtime(15, 29))
 DELAYED_LAST_BAR = dtime(16, 32)
 
 
+def may_close_late(day: date) -> bool:
+    """마감이 1시간 늦을 수 있는 날인가 — 수능일은 늘 11월(2020년은 12월) 목요일이다.
+
+    아닌 날은 분봉을 세지 않는다(날마다 쿼리 하나씩 늘지 않게).
+
+    Args:
+        day: 그날.
+
+    Returns:
+        11·12월 목요일이면 True.
+    """
+    return day.month in (11, 12) and day.weekday() == 3
+
+
 def is_delayed_close(gap_rows: int, n_codes: int) -> bool:
     """:data:`CLOSE_AUCTION_GAP` 행 수로 마감 지연일(수능)인지 본다.
 
@@ -612,7 +626,11 @@ def load_day(
                     out = _wrap(spec, day, parts, want)
                     return out.subset(codes) if codes is not None else out
                 _write_day(cache, key, parts)
-    out = _wrap(spec, day, _read_day(cache, key, want, mmap=mmap), want)
+    try:
+        parts = _read_day(cache, key, want, mmap=mmap)
+    except (KeyError, FileNotFoundError):
+        parts = fetch(None)  # 확인과 읽기 사이에 다른 프로세스의 refresh 가 캐시를 비웠다
+    out = _wrap(spec, day, parts, want)
     return out.subset(codes) if codes is not None else out
 
 
@@ -760,7 +778,8 @@ def regular_session(bars: CodeDay) -> CodeDay:
     sec = np.asarray(bars.cols["sec"])
     lo, hi = CLOSE_AUCTION_GAP
     gap = int(np.count_nonzero((sec >= _sec(lo)) & (sec <= _sec(hi))))
-    last = DELAYED_LAST_BAR if is_delayed_close(gap, bars.n_codes) else REGULAR_LAST_BAR
+    late = may_close_late(bars.day) and is_delayed_close(gap, bars.n_codes)
+    last = DELAYED_LAST_BAR if late else REGULAR_LAST_BAR
     keep = (sec >= _sec(REGULAR_FIRST_BAR)) & (sec <= _sec(last))
     cs = np.r_[0, np.cumsum(keep, dtype=np.int64)]
     ptr = cs[np.asarray(bars.ptr, np.int64)]  # 종목 경계를 남은 행 기준으로 옮긴다

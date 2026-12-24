@@ -631,8 +631,7 @@ def test_regular_cache_default_is_off_and_true_uses_data_root(pg, tmp_path, monk
     D.regular_session_bars(D1, D2, conn=pg)
     D.load_daily_bars(D1, D2, conn=pg, store=False, session="regular")
     assert not (tmp_path / "regular_session").exists()  # 기본은 끔
-    # 지문 쿼리(날짜별 합)도 없다 — 마감 지연일 판정의 count 는 지문이 아니다.
-    assert not any("GROUP BY 1" in s and "minute_bars" in s for s in pg.log)
+    assert not any("count(*)" in s and "minute_bars" in s for s in pg.log)  # 지문 쿼리도 없다
     D.regular_session_bars(D1, D2, conn=pg, store=True)
     assert sorted(p.name for p in (tmp_path / "regular_session" / "v1").iterdir()) == [
         D1.isoformat(), D2.isoformat()
