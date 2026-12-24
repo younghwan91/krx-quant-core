@@ -465,3 +465,18 @@ def test_write_atomic_leaves_no_partial_file(tmp_path, monkeypatch):
         oms_state.write_atomic(path, "new")
     assert path.read_text() == "old"
     assert os.listdir(tmp_path) == ["s.json"]
+
+
+@pytest.mark.parametrize("already_checked", [True, False])
+def test_nan_pnl_kill_survives_restart(tmp_path, already_checked):
+    broker, clock = PaperBroker(), _Clock(D1)
+    om = _om(broker, tmp_path, clock)
+    om.own_orders.add("7")
+    om.kill.realized_krw = float("nan")  # 소비 레포가 직접 놓는 경로
+    if already_checked:
+        assert om.buy(CODE, 1, 70_000, ref_price=70_000).status is OrderStatus.BLOCKED
+    assert om.save_state()
+    again = _om(broker, tmp_path, clock)
+    assert again.own_orders == {"7"}
+    result = again.buy(CODE, 1, 70_000, ref_price=70_000)
+    assert result.result.blocked_reason == "kill:invalid_pnl"

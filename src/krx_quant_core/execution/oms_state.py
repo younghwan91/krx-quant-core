@@ -26,7 +26,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from ..risk.killswitch import KillSwitch
+from ..risk.killswitch import KILL_INVALID_PNL, KillSwitch
 from .events import normalize_ord_no
 from .schemas import KillStateRow, OmsStateSnapshot
 
@@ -161,8 +161,20 @@ def kill_state_row(kill: KillSwitch) -> KillStateRow:
         kill: 킬스위치.
 
     Returns:
-        상태 파일의 ``kill`` 값.
+        상태 파일의 ``kill`` 값. 손익이 NaN·inf 면 손익은 0 으로, 킬은 켜진 것으로 적는다 —
+        그대로 두면 저장이 계속 실패해 재시작이 킬과 주문번호를 잃는다.
     """
+    if not (math.isfinite(kill.realized_krw) and math.isfinite(kill.peak_realized_krw)):
+        return {
+            "day": kill.day.isoformat() if kill.day is not None else None,
+            "realized_krw": 0.0,
+            "peak_realized_krw": 0.0,
+            "consecutive_losses": int(kill.consecutive_losses),
+            "wins": int(kill.wins),
+            "losses": int(kill.losses),
+            "killed": True,
+            "kill_reason": str(kill.kill_reason) or KILL_INVALID_PNL,
+        }
     return {
         "day": kill.day.isoformat() if kill.day is not None else None,
         "realized_krw": float(kill.realized_krw),

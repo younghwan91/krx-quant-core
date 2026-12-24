@@ -358,3 +358,10 @@ def test_order_blocked_is_plain_exception_and_mixable():
 
     err = ShimBlocked("x")
     assert isinstance(err, KiwoomError) and isinstance(err, OrderBlocked)
+
+
+def test_blocklist_catches_lowercase_code():
+    guard = OrderGuard(OrderGuardConfig(blocklist=frozenset({"0155E0"}), max_qty=5))
+    assert "블록리스트" in guard.reason(OrderIntent("buy", "0155e0", 1, 1000), 1000)
+    assert "블록리스트" in guard.reason(OrderIntent("sell", "0155e0", 1, 1000), 1000)
+    assert guard.reason(OrderIntent("buy", "0009K0", 1, 1000), 1000) is None
