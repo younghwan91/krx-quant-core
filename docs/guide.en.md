@@ -50,6 +50,8 @@ Measured when writing v0.1.0 in 2026-09; the reproduction script is not in this 
 
 The 2026 revision was verified from decree amendment reports; earlier steps come from secondary sources. This table will be updated once verified against primary statutory texts.
 
+Effective dates apply to the **settlement date (T+2)**: the 2019-06-03 cut covered trades executed from 05-30. `tax_rate` and `round_trip_cost` compare the date you pass with the effective date as is, so pass the settlement date for sales in the last two trading days before a rate change.
+
 ## Run Ledger & OOS Lock (`runtime`)
 
 Backtests run only on a dedicated host (`simnode`). Every number records where, which code, which data, and which attempt produced it.
@@ -95,7 +97,7 @@ class MyStrategy:
 # (execution.paper <-> backtest.replay are mutually dependent; re-exporting in backtest/__init__ would cause a circular import).
 from krx_quant_core.backtest.replay import merge_events, run_replay
 
-events = merge_events(bars=daily_bars_df)   # ts, code, open/high/low/close, volume
+events = merge_events(quotes=quotes_df)   # ts, code, bid, ask — one day (one run_replay call = one trading day)
 result = run_replay(MyStrategy(), events)
 result.fills, result.trades, result.book.realized_krw   # trades = closed-trade ledger (one row per sell fill)
 
@@ -122,7 +124,12 @@ engine.feed(Quote(now_kst(), "005930", 70_000, 70_100))   # Call on every WebSoc
 - **`poll_fills` (`ka10076`) is unverified.** Because `kiwoom-client` has no example of its field names, brief-estimated names are used. `KiwoomBroker(fills_verified=False)` is therefore the default, making `poll_fills` and `prime` return `[]` without querying — **do not enable before testing against a paper account.** `OrderManager.sync` logs query exceptions as `poll_fills_failed` and returns `[]` so the engine does not crash on every event.
 - **`holdings()` (`kt00018`) and `open_orders()` (`ka10075`) are not fully verified either.** In particular, `ka10075`'s buy/sell indicator fields (`io_tp_nm`, `sell_tp_nm`, `sell_tp`) are unverified in live calls. Unparseable rows are skipped (`skipped_rows`), and if rows exist but all are skipped, a warning is logged — a silent empty list would zero out reserved sell quantities and trigger duplicate exits.
 - **Shared account: only apply fills from own orders.** Because `scalp-it` and `daytrade-it` share an account, fill queries include each other's fills. `OrderManager` only applies fills matching its own order numbers (`own_orders`, zero-padded normalized via `normalize_ord_no`) to the book and kill switch, routing others to `foreign_fills` and `foreign_fill` logs (`own_orders_only=False` only when an account is dedicated). Fills from `UNKNOWN` orders lacking an order number also land here for human review.
-- **In-memory state is lost on restart (follow-up item).** `own_orders`, partial-exit cumulative PnL, and kill-switch state do not survive restarts. Fills from pre-restart orders land in `foreign_fills` — use `reconcile()` to cross-check.
+- **Restoring state after a restart is opt-in (`OrderManager(state_path=...)`).** By default (`None`), `own_orders`, partial-exit cumulative PnL, and kill-switch state live only in memory; fills from pre-restart orders land in `foreign_fills` — use `reconcile()` to cross-check. With `state_path`, the three are written atomically after each public call and restored on construction (`restore_report`, `state_restore` log row).
+  - Order numbers and partial-exit totals are restored only from a same-day file. Restoring never clears a kill, and never submits or cancels orders.
+  - A missing or corrupt file restores nothing, including the kill state. The daemon should check `restore_report.status` and decide whether to stop new entries.
+  - The guard's daily order count is not restored; it restarts from 0.
+  - `KiwoomBroker(fills_verified=True)` also needs its fill baseline: rebuild the book from its journal, then call `broker.prime(baseline=book.filled_qty(today))`. `prime()` without an argument skips fills that happened while the daemon was down, and not calling `prime` applies earlier fills twice.
+- **Two gaps to know before enabling `fills_verified=True`.** (1) If an exit has filled but `sync()` has not run yet, a second sell of the same code is not blocked, and on a shared account it can sell another daemon's shares. Call `oms.sync()` before re-sending an exit. (2) `own_orders` is not cleared at midnight. Stop the daemon after the close and start a new one the next day.
 - **`InstanceLock`** prevents two daemons on the same account (previously a cause of double buys) using `flock(LOCK_EX|LOCK_NB)`. If already held, it raises `AlreadyRunning` — daemons should treat this as a clean exit so restart loops do not keep killing the second instance.
 - **`OrderManager.reconcile()` never submits orders.** It only reports discrepancies between the local book and `broker.holdings()` — a human decides which is right.
 - **Consumer-repo convention switches.** Defaults follow all principles above; daemon-specific legacy conventions are opt-in:
@@ -200,7 +207,7 @@ t = ceiling_table([(path["bid"], path["ask"]) for path in paths], cost=cost, hor
 t[t.kind == "taker"][["horizon", "median_bp", "frac_pos"]]
 
 # 2. Selection bias — how many bp does picking the validation max add with zero skill?
-rep = selection_bias_report(val_log_rows)      # val_n, val_daymean_bp, val_mean_bp columns
+rep = selection_bias_report(val_log_rows)      # list of dicts: val_n, val_daymean_bp, val_mean_bp
 rep.premium_vs_random, rep.expected_max_curve
 
 # 3. Intraday vs. overnight — is intraday drift structurally negative in this universe?
@@ -303,7 +310,7 @@ The library needs no config file. These environment variables change paths and b
 
 | Variable | Default | What it does |
 |---|---|---|
-| `KR_QUANT_DB` | none | Shared Postgres DSN, read by the `data` layer and `runtime.runindex`. If unset, `.env` files are searched upward |
+| `KR_QUANT_DB` | none | Shared Postgres DSN, read by the `data` layer and `runtime.runindex`. If unset, only the `data` layer searches upward for `.env` files |
 | `KQC_ENV_FILE` | none | Explicit `.env` path to read the DSN from |
 | `KQC_DATA` | `~/.kqc/data` | Root of the columnar `.npy` cache |
 | `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` result cache |

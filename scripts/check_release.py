@@ -44,10 +44,13 @@ def versions(root: Path = ROOT) -> dict[str, list[str]]:
     out["pyproject.toml"] = [pyproject["project"]["version"]]
     init = (root / "src/krx_quant_core/__init__.py").read_text(encoding="utf-8")
     out["__init__.__version__"] = re.findall(r'^__version__\s*=\s*"([^"]+)"', init, re.M)
-    readme = (root / "README.md").read_text(encoding="utf-8")
-    out["README.md"] = re.findall(rf"{PACKAGE}==([0-9][0-9A-Za-z.+-]*)", readme) + re.findall(
-        rf"{PACKAGE}@v([0-9][0-9A-Za-z.+-]*)", readme
-    )
+    for name in ("README.md", "README.en.md"):
+        if name != "README.md" and not (root / name).is_file():
+            continue
+        readme = (root / name).read_text(encoding="utf-8")
+        out[name] = re.findall(rf"{PACKAGE}==([0-9][0-9A-Za-z.+-]*)", readme) + re.findall(
+            rf"{PACKAGE}@v([0-9][0-9A-Za-z.+-]*)", readme
+        )
     lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
     out["uv.lock"] = [p["version"] for p in lock.get("package", []) if p.get("name") == PACKAGE]
     return out

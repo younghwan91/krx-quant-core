@@ -40,4 +40,4 @@ repos:
         entry: python scripts/check_release.py
         language: python
         pass_filenames: false
-        files: ^(pyproject\.toml|src/krx_quant_core/__init__\.py|README\.md|uv\.lock)$
+        files: ^(pyproject\.toml|src/krx_quant_core/__init__\.py|README(\.en)?\.md|uv\.lock)$

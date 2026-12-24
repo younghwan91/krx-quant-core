@@ -53,6 +53,9 @@
 
 2026 개정은 시행령 개정 보도로 확인했고, 그 이전 단계는 2차 출처다. 법령 원문으로 확인되면 이 표를 갱신한다.
 
+시행일은 **결제일(T+2)** 기준이다 — 2019-06-03 인하는 5-30 체결분부터 적용됐다. `tax_rate`·`round_trip_cost` 는 받은 날짜를
+시행일과 그대로 견주므로, 세율이 바뀌기 직전 2거래일의 매도는 결제일을 넘겨야 맞다.
+
 ## 실행 원장과 OOS 잠금 (`runtime`)
 
 백테스트는 전용 호스트(`simnode`)에서만 돈다. 숫자마다 어디서·어떤 코드로·어떤 데이터로·몇 번째 시도로 나왔는지 기계가 남긴다.
@@ -102,7 +105,7 @@ class MyStrategy:
 # (execution.paper ↔ backtest.replay 상호 의존이라 backtest/__init__ 이 이걸 다시 내보내면 순환 임포트가 난다).
 from krx_quant_core.backtest.replay import merge_events, run_replay
 
-events = merge_events(bars=daily_bars_df)   # ts, code, open/high/low/close, volume
+events = merge_events(quotes=quotes_df)   # ts, code, bid, ask — 하루치(run_replay 한 번 = 거래일 하루)
 result = run_replay(MyStrategy(), events)
 result.fills, result.trades, result.book.realized_krw   # trades = 청산 원장(매도 fill 당 한 행)
 
@@ -257,7 +260,7 @@ t = ceiling_table([(path["bid"], path["ask"]) for path in paths], cost=cost, hor
 t[t.kind == "taker"][["horizon", "median_bp", "frac_pos"]]
 
 # 2. 선택편향 — 검증 최대로 고른 체크포인트는 실력 없이 몇 bp 오르나
-rep = selection_bias_report(val_log_rows)      # val_n·val_daymean_bp·val_mean_bp 열
+rep = selection_bias_report(val_log_rows)      # dict 목록: val_n·val_daymean_bp·val_mean_bp
 rep.premium_vs_random, rep.expected_max_curve
 
 # 3. 일중·야간 분해 — 이 유니버스의 일중은 구조적으로 음수인가
@@ -374,7 +377,7 @@ res.best_payload, res.best_value, res.uniq, res.restarts, res.top(5)
 
 | 환경 변수 | 기본값 | 하는 일 |
 |---|---|---|
-| `KR_QUANT_DB` | 없음 | 공용 Postgres DSN입니다. `data` 층과 `runtime.runindex`가 읽습니다. 비어 있으면 `.env`를 위로 올라가며 찾습니다 |
+| `KR_QUANT_DB` | 없음 | 공용 Postgres DSN입니다. `data` 층과 `runtime.runindex`가 읽습니다. 비어 있으면 `data` 층만 `.env`를 위로 올라가며 찾습니다 |
 | `KQC_ENV_FILE` | 없음 | DSN을 찾을 `.env` 파일 경로를 직접 지정합니다 |
 | `KQC_DATA` | `~/.kqc/data` | 열 단위 `.npy` 캐시를 두는 루트입니다 |
 | `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` 결과 캐시 위치입니다 |
