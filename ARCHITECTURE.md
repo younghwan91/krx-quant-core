@@ -1,6 +1,6 @@
 # krx-quant-core 아키텍처
 
-코드(`src/krx_quant_core`, v0.10.1 기준)에서 직접 읽어 정리한 구조 문서다. 사용법·실측 근거·안전 규칙 상세는
+코드(`src/krx_quant_core`, v0.10.2 기준)에서 직접 읽어 정리한 구조 문서다. 사용법·실측 근거·안전 규칙 상세는
 [`docs/guide.md`](docs/guide.md), 모듈 소개는 [`README.md`](README.md), 설계 배경은 `docs/superpowers/specs/` 에 있다.
 
 ## 1. 요약과 위치
