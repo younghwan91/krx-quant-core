@@ -376,3 +376,9 @@ class TestRiskGateDisclosurePrecedence:
         )
         assert decision.action == GateAction.FORCE_EXIT
         assert decision.severity == DisclosureSeverity.HARD
+
+
+def test_confidence_threshold_is_inclusive():
+    """확신도가 문턱과 같은 약세 심리도 막는다."""
+    s = Sentiment.bearish(score=-0.5, confidence=0.6)
+    assert RiskGate().evaluate(sentiment=s).action is GateAction.REJECT

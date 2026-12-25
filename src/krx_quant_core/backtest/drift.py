@@ -105,7 +105,8 @@ def _one(group: pd.DataFrame, value: str, date_col: str, hac_lag: int) -> dict[s
                 "neg_month_share": np.nan, "t_hac": np.nan}
     d = pd.to_datetime(group.loc[ok, date_col])
     daily = x.groupby(d.dt.normalize().to_numpy()).mean().sort_index()
-    monthly = x.groupby(d.dt.to_period("M").to_numpy()).mean()
+    # to_period 는 행마다 Period 객체를 만든다(650만 행 12s, 1.5GB) — 달 번호로 묶어도 평균은 같다.
+    monthly = x.groupby((d.dt.year * 12 + d.dt.month).to_numpy()).mean()
     t = np.nan
     if len(daily) >= 3:
         _, t = newey_west_t(daily.to_numpy(), lag=min(hac_lag, len(daily) - 1))

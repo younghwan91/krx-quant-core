@@ -101,8 +101,6 @@ _LOG_COLS = (
     "sellval5", "maxbuy5", "sv20", "sv60", "bv30",
 )  # fmt: skip
 _LOG_IDX = np.array([_O[c] for c in _LOG_COLS], dtype=np.int64)
-_I_CUMVAL = _O["cumval"]
-_I_LAST = _O["last"]
 
 # 출력 인덱스(numba 전역 상수)
 _O_SEC = _O["sec"]

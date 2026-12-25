@@ -212,7 +212,7 @@ def test_record_trial_retries_after_failed_append(tmp_path, monkeypatch):
     real_open = type(tmp_path).open
 
     def broken(self, *a, **k):
-        if a and a[0] == "a":
+        if a and a[0].startswith("a"):
             raise OSError("disk full")
         return real_open(self, *a, **k)
 

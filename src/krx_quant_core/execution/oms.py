@@ -114,6 +114,25 @@ class AlreadyRunning(RuntimeError):
     """같은 잠금 파일을 다른 인스턴스가 이미 잡고 있다."""
 
 
+def _lacks_final_newline(path: Path) -> bool:
+    """파일이 개행 없이 끝났는가. 확인할 수 없으면 ``False`` — 확인 실패로 기록을 잃지 않는다.
+
+    Args:
+        path: 덧붙이기 직전의 JSONL. 일반 파일이 아니면(파이프 등) 열지 않는다.
+
+    Returns:
+        비어 있지 않은 일반 파일의 마지막 바이트가 개행이 아니면 ``True``.
+    """
+    try:
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+        with open(path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) != b"\n"
+    except OSError:
+        return False
+
+
 class InstanceLock:
     """``flock(LOCK_EX|LOCK_NB)`` 기반 단일 인스턴스 잠금. 컨텍스트 매니저로도 쓴다.
 
@@ -999,6 +1018,8 @@ class OrderManager:
         """주문 로그에 JSONL 한 줄을 append 한다. 로그 경로가 없으면 무동작.
 
         쓰기 실패는 예외로 올리지 않고 표준 로거(``logging.error``)에 행 전체를 남긴다.
+        앞 쓰기가 개행 없이 끊겼으면 개행부터 넣어 새 행이 거기 붙지 않게 한다. 쓰다 만
+        조각은 주문 기록의 증거라 지우지 않는다 — 로그를 읽는 쪽은 못 읽는 줄을 견뎌야 한다.
         줄 모양은 :data:`~.schemas.OrderLogLine`.
 
         Args:
@@ -1013,6 +1034,8 @@ class OrderManager:
         try:
             line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
             self._order_log.parent.mkdir(parents=True, exist_ok=True)
+            if _lacks_final_newline(self._order_log):
+                line = "\n" + line
             with open(self._order_log, "a", encoding="utf-8") as f:
                 f.write(line)
                 f.flush()

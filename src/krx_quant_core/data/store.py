@@ -227,6 +227,22 @@ class ColumnStore:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
+    def forget(self, key: str) -> None:
+        """키를 "캐시 없음"으로 되돌린다. :meth:`lock` 을 잡은 채 부른다.
+
+        메타를 지우지 않고 열이 없는 다음 세대로 바꾼다 — 지우면 세대 번호가 0 부터 다시 시작해, 옛
+        세대를 읽던 독자가 새로 쓴 파일과 섞어 읽는다(감사 D9). 옛 세대 파일은 다음 교체 때 지운다.
+
+        Args:
+            key: 캐시 키.
+        """
+        old = self.meta(key)
+        if old is not None:
+            self._save_meta(
+                self.path(key),
+                {"gen": old.get("gen", 0) + 1, "columns": {}, "aux": {}, "info": {}, "rows": None},
+            )
+
     def write(
         self,
         key: str,
@@ -309,14 +325,24 @@ class ColumnStore:
         if n_new is not None:
             meta["rows"] = n_new
         meta["info"].update(info)
-        fd, tmp = tempfile.mkstemp(dir=base, prefix=".meta.", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(meta, fh, ensure_ascii=False, default=str)
-        os.replace(tmp, base / "meta.json")
+        self._save_meta(base, meta)
         # 두 세대 전 것은 지운다(직전 세대는 메타를 막 읽은 독자를 위해 남긴다).
         for p in base.glob("g*"):
             if p.is_dir() and p.name[1:].isdigit() and int(p.name[1:]) < gen - 1:
                 shutil.rmtree(p, ignore_errors=True)
+
+    @staticmethod
+    def _save_meta(base: Path, meta: Mapping[str, Any]) -> None:
+        """``meta.json`` 을 원자적으로 바꾼다(임시 파일 → ``os.replace``).
+
+        Args:
+            base: 키 디렉터리.
+            meta: 쓸 메타.
+        """
+        fd, tmp = tempfile.mkstemp(dir=base, prefix=".meta.", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, ensure_ascii=False, default=str)
+        os.replace(tmp, base / "meta.json")
 
     @staticmethod
     def _save(d: Path, name: str, arr: NDArray[Any]) -> str:

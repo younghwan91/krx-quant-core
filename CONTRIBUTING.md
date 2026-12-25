@@ -31,7 +31,7 @@ CI 는 3.11~3.13 에서 `[dev,fast]` 와 numba 없는 `[dev]` 를 따로 돌립�
 
 ```bash
 uv run --with mypy==2.4.1 mypy src/krx_quant_core   # CI typecheck 잡과 같은 버전·설정(pyproject [tool.mypy])
-uvx pre-commit run --all-files                      # ruff·YAML/TOML·병합 충돌 표시·버전 네 곳 검사
+uvx pre-commit run --all-files                      # ruff·YAML/TOML·병합 충돌 표시·버전 일치 검사
 ```
 
 - mypy 는 프로젝트 의존성(numpy·pandas·kiwoom-client)을 읽어야 해서 `uvx mypy` 가 아니라 `uv run --with` 로 돌립니다.
@@ -47,7 +47,7 @@ uvx pre-commit run --all-files                      # ruff·YAML/TOML·병합 �
 
 ## 커밋과 PR
 
-1. `main` 에서 브랜치를 만듭니다(`feat/…`, `fix/…`, `docs/…`).
+1. `develop` 에서 브랜치를 만들고 PR 도 `develop` 으로 엽니다(`feat/…`, `fix/…`, `docs/…`).
 2. 커밋 메시지는 **영어 [Conventional Commits](https://www.conventionalcommits.org/)** 입니다(`fix(costs): use 2026 sell tax`). 본문에는 왜 바꿨는지 적어 주세요.
 3. 새 동작에는 테스트를 붙이고 위 명령이 통과하는지 확인한 뒤 PR 을 엽니다. 작고 한 가지 일만 하는 PR 이 빨리 머지됩니다.
 4. CI 가 통과해야 머지됩니다. 버전 올림·태그·PyPI 배포는 메인테이너가 합니다(PR 에서 `pyproject.toml` 버전을 바꾸지 마세요).

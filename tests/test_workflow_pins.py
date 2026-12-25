@@ -42,3 +42,12 @@ def test_third_party_actions_pinned_to_sha(wf, line, ref, rest):
     _, _, version = ref.partition("@")
     assert _SHA.match(version), f"{wf}:{line} {ref} — 40자 커밋 SHA 로 고정하고 태그는 주석으로"
     assert re.search(r"#\s*\S", rest), f"{wf}:{line} SHA 옆에 태그 주석(# vX.Y.Z)을 남긴다"
+
+
+def test_pypi_token_job_runs_no_build_code():
+    """``id-token: write`` 잡은 받은 파일을 올리기만 한다 — 빌드 도구는 버전 고정이 없다."""
+    text = (WORKFLOWS / "publish.yml").read_text(encoding="utf-8")
+    jobs = re.split(r"^  (?=[\w-]+:$)", text.split("\njobs:\n", 1)[1], flags=re.M)
+    holders = [j for j in jobs if re.search(r"^\s+id-token: write", j, re.M)]
+    assert [j.split(":", 1)[0] for j in holders] == ["publish"]
+    assert not re.search(r"^\s+(?:-\s+)?run:|actions/checkout", holders[0], re.M)

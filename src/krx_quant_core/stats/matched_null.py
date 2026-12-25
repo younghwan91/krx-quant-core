@@ -269,7 +269,8 @@ def cluster_bootstrap_diff_ci(
             값을 먼저 뺀다).
 
     Returns:
-        ``(차, lo, hi, boot)``. 어느 쪽이든 비면 NaN 과 빈 배열.
+        ``(차, lo, hi, boot)``. 어느 쪽이든 비면 NaN 과 빈 배열. 클러스터가 하나뿐이면 재추출할 것이
+        없으므로 CI 는 NaN, ``boot`` 는 빈 배열(:func:`cluster_bootstrap_ci` 와 같다).
 
     Raises:
         ValueError: ``nan_policy`` 를 알 수 없을 때.
@@ -286,6 +287,8 @@ def cluster_bootstrap_diff_ci(
     ca, cb = _cluster_keys(a_clusters, b_clusters)
     uniq = np.unique(np.concatenate([ca, cb]))
     k = len(uniq)
+    if k < 2:
+        return (float(a.mean() - b.mean()), np.nan, np.nan, np.empty(0))
     ia = np.searchsorted(uniq, ca)
     ib = np.searchsorted(uniq, cb)
     sa = np.bincount(ia, weights=a, minlength=k)

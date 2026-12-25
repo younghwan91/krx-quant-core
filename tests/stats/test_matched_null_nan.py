@@ -297,3 +297,12 @@ def test_matched_alpha_result_has_no_verdict_key():
     ctrl = M.matched_control(sig, pool, strata=["date"], seed=0)
     d = dataclasses.asdict(M.matched_alpha(sig, pool, ctrl, value="ret", n_boot=100))
     assert not {"pass", "fail", "verdict", "passed"} & set(d)
+
+
+def test_diff_ci_with_one_cluster_is_undefined():
+    from krx_quant_core.stats.matched_null import cluster_bootstrap_diff_ci
+
+    diff, lo, hi, boot = cluster_bootstrap_diff_ci(
+        np.array([0.03, 0.01]), np.array(["d1", "d1"]), np.array([0.01]), np.array(["d1"])
+    )
+    assert diff == pytest.approx(0.01) and np.isnan(lo) and np.isnan(hi) and boot.size == 0

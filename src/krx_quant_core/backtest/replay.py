@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -242,6 +243,7 @@ def run_replay(
     latency_sec: float = 0.0,
     market_of: Callable[[str], str] = lambda c: "KOSPI",
     cost_model: KoreanCostModel | None = None,
+    latency_from: Literal["code", "market"] = "code",
     liquidate_at_end: bool = False,
 ) -> ReplayResult:
     """``events`` 를 순서대로 ``PaperBroker`` 위 엔진에 먹이고 결과를 모은다.
@@ -253,6 +255,8 @@ def run_replay(
         kill_config: 킬스위치 설정. None 이면 킬스위치 없음.
         fill_basis: ``PaperBroker`` 지정가 체결 판정 기준.
         latency_sec: ``PaperBroker`` 체결 지연(초).
+        latency_from: 지연 기준 시각(:class:`~..execution.paper.PaperBroker`). 여러 종목을 함께
+            재생하며 ``latency_sec`` 를 쓰면 ``"market"`` 이 맞다. 기본은 기존 수치 그대로다.
         market_of: 종목 코드 → 시장 구분 함수(장부 비용용).
         cost_model: 장부(:class:`PositionBook`)가 청산 때 뺄 비용 모델. 기본은 장부 기본값
             (슬리피지 0 — 체결가에 이미 들어 있다). daytrade-it 처럼 자기 비용 모델이 있으면
@@ -272,7 +276,7 @@ def run_replay(
         """이벤트 시계. 엔진 시각이 없으면 1970-01-01 KST."""
         return (engine.ctx.now if engine is not None else None) or _EPOCH
 
-    broker = PaperBroker(fill_basis=fill_basis, latency_sec=latency_sec)
+    broker = PaperBroker(fill_basis=fill_basis, latency_sec=latency_sec, latency_from=latency_from)
     guard = OrderGuard(guard_config or _default_guard_config(), clock=clock)
     book = PositionBook(market_of=market_of, cost_model=cost_model)
     kill = KillSwitch(kill_config) if kill_config is not None else None

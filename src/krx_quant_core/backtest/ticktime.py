@@ -128,7 +128,7 @@ def _forward(
     for i in range(n):
         hi = ts[i] + horizon
         while r < n and ts[r] <= hi:
-            if r > i:
+            if r > i and not np.isnan(price[r]):  # NaN 은 덱의 단조성을 깨 최고가를 놓친다
                 while tail > head and price[dq[tail - 1]] <= price[r]:
                     tail -= 1
                 dq[tail] = r
@@ -148,7 +148,8 @@ def forward_max_last(
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
     """각 틱 ``i`` 의 미래 창 ``(ts[i], ts[i] + horizon]`` 최고가와 마지막 틱 인덱스. O(n).
 
-    창에 틱이 없으면 ``nan``·``-1``. MFE·종가수익은 ``fmax / entry - 1``,
+    창에 틱이 없으면 ``nan``·``-1``. NaN 체결가는 최고가에서 건너뛴다(``last`` 는 그대로 센다).
+    MFE·종가수익은 ``fmax / entry - 1``,
     ``price[last] / entry - 1`` (scalp-it ``tick_sanity.forward_labels_all`` 과 같은 값).
     **미래를 본다** — 라벨 전용.
 

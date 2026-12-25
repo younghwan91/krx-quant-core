@@ -57,6 +57,7 @@ from krx_quant_core.execution.kiwoom_spec import (
     ORDER_PATH,
     UNFILLED_API_ID,
 )
+from krx_quant_core.market import normalize_code
 
 #: 체결요청 TR. ``kiwoom_broker`` 는 이 id 를 상수로 두지 않는다(``account.filled_orders``).
 FILLED_API_ID = "ka10076"
@@ -333,6 +334,28 @@ def find_leaks(masked: Any, secrets: set[str]) -> list[str]:
     return [s[:2] + "…" for s in sorted(secrets) if len(s) >= 4 and s in dumped]
 
 
+def trim_rows(resp: Any) -> Any:
+    """목록마다 (종목코드 형식, 매매구분)별 첫 행만 — 행 수는 보유 종목·체결 건수라 공개하지 않는다.
+
+    Args:
+        resp: 가린 응답.
+
+    Returns:
+        행을 줄인 응답(원본은 건드리지 않는다).
+    """
+    if not isinstance(resp, dict):
+        return resp
+    out = dict(resp)
+    for key, rows in resp.items():
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            kinds: dict[tuple[str, ...], dict[str, Any]] = {}
+            for row in rows:
+                side = (str(row.get(k, "")) for k in ("io_tp_nm", "sell_tp_nm", "sell_tp"))
+                kinds.setdefault((code_shape(row.get("stk_cd")), *side), row)
+            out[key] = list(kinds.values())
+    return out
+
+
 # ----- 요약 ------------------------------------------------------------------------
 
 
@@ -383,8 +406,28 @@ def summarize(name: str, resp: Mapping[str, Any], headers: Mapping[str, str]) ->
     }
 
 
+def code_mismatches(resp: Mapping[str, Any]) -> dict[str, int]:
+    """``normalize_code`` 가 6자리 코드를 못 살린 행의 원본 형식 → 행 수(없으면 빈 dict).
+
+    길이만 보면 못 잡는다 — ``"005930_NX"`` 는 ``"5930NX"`` 로 망가져도 6자다.
+    """
+    bad: dict[str, int] = {}
+    for row in _rows(resp):
+        if "stk_cd" not in row:
+            continue
+        m = _CODE_RE.match(str(row["stk_cd"] or "").strip())
+        if m is None or normalize_code(row["stk_cd"]) != m.group(2).upper():
+            shape = code_shape(row["stk_cd"])
+            bad[shape] = bad.get(shape, 0) + 1
+    return bad
+
+
 def parse_check(responses: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """가린 응답을 ``KiwoomBroker`` 파서에 그대로 먹여 본다(가짜 api, 주문 메서드 없음)."""
+    """가린 응답을 ``KiwoomBroker`` 파서에 그대로 먹여 본다(가짜 api, 주문 메서드 없음).
+
+    ``code_mismatches`` 가 비어 있지 않으면 그 TR 의 종목코드를 ``normalize_code`` 가 다른 코드로
+    바꾼다는 뜻이다(이슈 #54 의 접미 판정).
+    """
     def _reader(name: str) -> Callable[..., Mapping[str, Any]]:
         return lambda **_: responses.get(name, {})
 
@@ -401,7 +444,9 @@ def parse_check(responses: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     fills = broker.poll_fills()
     return {
         "holdings": len(holdings),
-        "holding_codes_valid": all(len(c) == 6 for c in holdings),
+        "code_mismatches": {
+            name: bad for name, resp in responses.items() if (bad := code_mismatches(resp))
+        },
         "open_orders": len(opens),
         "fills": len(fills),
         "skipped_rows": broker.skipped_rows,
@@ -487,11 +532,14 @@ def main(argv: list[str] | None = None) -> int:
             "_note": (
                 "scripts/kiwoom_query_smoke.py 출력. "
                 "계좌·주문번호·종목코드·종목명·금액·수량은 형식만 남기고 가렸다"
-                "(0 은 0, 0 아닌 값은 끝자리 1). 응답 코드·구분 텍스트는 원본."
+                "(0 은 0, 0 아닌 값은 끝자리 1). 응답 코드·구분 텍스트는 원본. "
+                "행은 종목코드 형식·매매구분별 하나만 남겼다."
             ),
             "run_at": record["run_at"],
             "server": record["server"],
-            "responses": masked,
+            "responses": {
+                k: {**v, "response": trim_rows(v["response"])} for k, v in masked.items()
+            },
         }
         out.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {out}", file=sys.stderr)

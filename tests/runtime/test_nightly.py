@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
+import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -106,11 +111,13 @@ def test_run_nightly_only_keeps_other_jobs_summary_rows(tmp_path, monkeypatch):
     before = json.loads(summary.read_text(encoding="utf-8"))
     assert [r["name"] for r in before] == ["ok-job", "fail-job", "slow-job"]
 
-    ni.run_nightly(repo, out_root=out, today=MONDAY, only="fail-job", dry_run=True)
+    toml = repo / "research" / "nightly.toml"
+    toml.write_text(TOML.replace('["false"]', '["true"]'), encoding="utf-8")
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="fail-job")
     after = json.loads(summary.read_text(encoding="utf-8"))
     assert [r["name"] for r in after] == ["ok-job", "fail-job", "slow-job"]  # 순서 그대로
     assert after[0] == before[0] and after[2] == before[2]
-    assert after[1]["skipped"] == "dry-run" and after[1]["rc"] is None
+    assert before[1]["rc"] == 1 and after[1]["rc"] == 0
     # 상태표도 그날 세 job 을 다 본다
     names = {s.name for s in ni.read_status(out, today=MONDAY)}
     assert names == {"ok-job", "fail-job", "slow-job"}
@@ -121,8 +128,8 @@ def test_run_nightly_only_appends_job_missing_from_summary(tmp_path, monkeypatch
     _sim(monkeypatch)
     repo = _repo(tmp_path)
     out = tmp_path / "out"
-    ni.run_nightly(repo, out_root=out, today=MONDAY, only="ok-job", dry_run=True)
-    ni.run_nightly(repo, out_root=out, today=MONDAY, only="fail-job", dry_run=True)
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="ok-job")
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="fail-job")
     rows = json.loads((out / "2026-09-14" / "repo.json").read_text(encoding="utf-8"))
     assert [r["name"] for r in rows] == ["ok-job", "fail-job"]
 
@@ -133,7 +140,7 @@ def test_run_nightly_only_overwrites_unreadable_summary(tmp_path, monkeypatch):
     out = tmp_path / "out"
     (out / "2026-09-14").mkdir(parents=True)
     (out / "2026-09-14" / "repo.json").write_text("{broken", encoding="utf-8")
-    ni.run_nightly(repo, out_root=out, today=MONDAY, only="ok-job", dry_run=True)
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="ok-job")
     rows = json.loads((out / "2026-09-14" / "repo.json").read_text(encoding="utf-8"))
     assert [r["name"] for r in rows] == ["ok-job"]
 
@@ -143,21 +150,22 @@ def test_run_nightly_full_run_summary_bytes_unchanged(tmp_path, monkeypatch):
     _sim(monkeypatch)
     repo = _repo(tmp_path)
     out = tmp_path / "out"
-    (out / "2026-09-14").mkdir(parents=True)
-    (out / "2026-09-14" / "repo.json").write_text('[{"name": "stale"}]\n', encoding="utf-8")
-    ni.run_nightly(repo, out_root=out, today=MONDAY, dry_run=True)
+    (out / SATURDAY.isoformat()).mkdir(parents=True)
+    stale = '[{"name": "stale"}]\n'
+    (out / SATURDAY.isoformat() / "repo.json").write_text(stale, encoding="utf-8")
+    ni.run_nightly(repo, out_root=out, today=SATURDAY)
     expected = (
         "[\n"
         + ",\n".join(
             "  {\n"
             f'    "name": "{n}",\n'
             '    "rc": null,\n    "secs": 0.0,\n    "timed_out": false,\n'
-            '    "skipped": "dry-run"\n  }'
+            '    "skipped": "weekend"\n  }'
             for n in ("ok-job", "fail-job", "slow-job")
         )
         + "\n]\n"
     )
-    assert (out / "2026-09-14" / "repo.json").read_text(encoding="utf-8") == expected
+    assert (out / SATURDAY.isoformat() / "repo.json").read_text(encoding="utf-8") == expected
 
 
 def test_run_nightly_dry_run_does_not_execute(tmp_path, monkeypatch):
@@ -302,9 +310,9 @@ def test_run_nightly_summary_is_utf8(tmp_path, monkeypatch):
 
     # 요약은 임시 파일(open "x") → os.replace 로 쓴다(L7). 그 쓰기의 인코딩을 본다.
     monkeypatch.setattr(Path, "open", spy)
-    ni.run_nightly(repo, out_root=tmp_path / "out", today=MONDAY, dry_run=True)
+    ni.run_nightly(repo, out_root=tmp_path / "out", today=SATURDAY)
     assert seen == ["utf-8"]  # 로케일이 UTF-8 이 아닌 cron 환경에서도 한글 job 이름이 안 깨진다
-    summary = tmp_path / "out" / MONDAY.isoformat() / "레포.json"
+    summary = tmp_path / "out" / SATURDAY.isoformat() / "레포.json"
     assert json.loads(summary.read_bytes().decode("utf-8"))[0]["name"] == "잡"
 
 
@@ -410,3 +418,66 @@ def test_read_status_days_window_and_future_dates(tmp_path):
 
 def test_read_status_missing_dir_is_empty(tmp_path):
     assert ni.read_status(tmp_path / "none") == []
+
+
+# ----- 도중에 죽어도·dry-run 이어도 그날 실패가 남는다 -------------------------------
+
+
+def _toml(tmp_path: Path, body: str) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "research").mkdir(parents=True)
+    (repo / "research" / "nightly.toml").write_text(body, encoding="utf-8")
+    return repo
+
+
+def test_dry_run_keeps_the_days_real_result(tmp_path, monkeypatch):
+    _sim(monkeypatch)
+    repo, out = _repo(tmp_path), tmp_path / "out"
+    ni.run_nightly(repo, out_root=out, today=MONDAY, only="fail-job")
+    ni.run_nightly(repo, out_root=out, today=MONDAY, dry_run=True)
+    (status,) = ni.read_status(out, today=MONDAY)
+    assert status.name == "fail-job" and status.latest_failed
+
+
+@pytest.mark.parametrize("bad", ['cmd = ["echo", 20]', 'cmd = "echo hi"'])
+def test_load_jobs_rejects_malformed_cmd_before_running(tmp_path, bad):
+    repo = _toml(tmp_path, f'[[job]]\nname = "a"\ncmd = ["true"]\n[[job]]\nname = "b"\n{bad}\n')
+    with pytest.raises(ValueError, match=r"job\[1\] cmd"):
+        ni.load_jobs(repo)
+
+
+def test_load_jobs_rejects_name_unusable_as_file(tmp_path):
+    with pytest.raises(ValueError, match=r"job\[0\] name"):
+        ni.load_jobs(_toml(tmp_path, '[[job]]\nname = "a/b"\ncmd = ["true"]\n'))
+
+
+def test_sigterm_keeps_earlier_results_and_leaves_no_orphan(tmp_path):
+    """두 번째 job 도중 SIGTERM — 첫 job 결과는 요약에 남고 돌던 자식은 죽는다."""
+    pidfile = tmp_path / "pid"
+    repo = _toml(
+        tmp_path,
+        '[[job]]\nname = "first"\ncmd = ["false"]\nweekdays_only = false\n'
+        '[[job]]\nname = "second"\nweekdays_only = false\n'
+        f"cmd = [\"sh\", \"-c\", \"echo $$ > {pidfile}.t; mv {pidfile}.t {pidfile}; "
+        'exec sleep 60\"]\n',
+    )
+    code = (
+        "import sys, krx_quant_core.runtime.host as h; h.socket.gethostname = lambda: 'simnode';"
+        "from krx_quant_core.runtime.cli import main; sys.exit(main(sys.argv[1:]))"
+    )
+    env = {**os.environ, "HOME": str(tmp_path)}
+    proc = subprocess.Popen([sys.executable, "-c", code, "nightly", str(repo)], env=env)
+    try:
+        deadline = time.monotonic() + 60
+        while not pidfile.exists():
+            assert proc.poll() is None and time.monotonic() < deadline
+            time.sleep(0.05)
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=30) == 128 + signal.SIGTERM
+    finally:
+        proc.kill()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text(encoding="utf-8")), 0)
+    (summary,) = (tmp_path / ".kqc" / "nightly").glob("*/repo.json")
+    rows = json.loads(summary.read_text(encoding="utf-8"))
+    assert [(r["name"], r["rc"]) for r in rows] == [("first", 1)]

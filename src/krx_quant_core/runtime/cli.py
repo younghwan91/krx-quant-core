@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -281,7 +282,12 @@ def _cmd_nightly(a: argparse.Namespace) -> int:
     # (2026-11-27: 11-09 DB 장애 한 번이 "매일 실패"로 보고됐다).
     today = now_kst().date()
     day = today.isoformat()
-    results = run_nightly(a.repo_root, only=a.only, dry_run=a.dry_run, today=today)
+    # SIGTERM 은 파이썬 예외가 아니라서 그냥 두면 돌던 job 이 고아로 남는다 — 예외로 바꾼다.
+    previous = signal.signal(signal.SIGTERM, _raise_exit)
+    try:
+        results = run_nightly(a.repo_root, only=a.only, dry_run=a.dry_run, today=today)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     failed: list[str] = []
     for r in results:
         status = r.skipped or ("timeout" if r.timed_out else "ok" if r.rc == 0 else f"rc={r.rc}")
@@ -293,6 +299,11 @@ def _cmd_nightly(a: argparse.Namespace) -> int:
         repo = Path(a.repo_root).resolve().name
         print(f"{day}  kqc nightly: {repo} FAILED {' '.join(failed)}", file=sys.stderr)
     return min(len(failed), 1)
+
+
+def _raise_exit(signum: int, _frame: object) -> None:
+    """시그널을 ``SystemExit(128+signum)`` 으로 바꾼다."""
+    raise SystemExit(128 + signum)
 
 
 def _cmd_nightly_status(a: argparse.Namespace) -> int:
@@ -333,7 +344,11 @@ def _cmd_pins(a: argparse.Namespace) -> int:
     Returns:
         뒤처진 레포가 있으면 1, 없으면 0.
     """
-    pins = read_pins(Path(a.root).expanduser(), a.repos or None)
+    root = Path(a.root).expanduser()
+    missing = [r for r in a.repos or [] if not (root / r).is_dir()]
+    if missing:  # 오타를 조용히 빼면 "뒤처진 레포 없음"(exit 0)으로 읽힌다
+        raise ValueError(f"no such repo under {root}: {', '.join(missing)}")
+    pins = read_pins(root, a.repos or None)
     text, behind = format_table(pins)
     print(text)
     return min(behind, 1)
@@ -348,7 +363,11 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kqc", description="simnode backtest run infrastructure")
     sub = p.add_subparsers(dest="cmd_name", required=True)
 
-    r = sub.add_parser("run", help="run a command on simnode at a pushed git sha")
+    r = sub.add_parser(
+        "run",
+        help="run a command on simnode at a pushed git sha",
+        usage="kqc run [-h] [--ref REF] repo -- command ...",
+    )
     r.add_argument("repo")
     r.add_argument("--ref", default="HEAD")
     r.set_defaults(func=_cmd_run, cmd=[])
@@ -415,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
         a.cmd = cmd
     try:
         return int(a.func(a))
-    except (RunRefused, ValueError) as exc:
+    except (RunRefused, ValueError, runindex.IndexUnavailable) as exc:
         print(f"kqc: {exc}", file=sys.stderr)
         return 2
 

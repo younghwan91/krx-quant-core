@@ -1,10 +1,10 @@
-"""릴리스 일관성 검사 — 버전 네 곳·태그·sdist 내용. 표준 라이브러리만 쓴다(설치 전에도 돈다).
+"""릴리스 일관성 검사 — 버전 일치·태그·sdist 내용. 표준 라이브러리만 쓴다(설치 전에도 돈다).
 
-    python scripts/check_release.py                          # 버전 네 곳이 같은가
+    python scripts/check_release.py                          # 적힌 버전이 모두 같은가
     python scripts/check_release.py --tag v0.9.0             # + 태그가 그 버전인가 (publish.yml)
     python scripts/check_release.py --sdist dist/x.tar.gz    # + sdist 에 허용된 것만 들었나
 
-왜 있나: 버전은 pyproject·``__init__.__version__``·README 설치 줄·uv.lock 네 곳에 손으로 쓴다.
+왜 있나: 버전은 pyproject·``__init__.__version__``·README·README.en 설치 줄·uv.lock 에 손으로 쓴다.
 v0.2.0~v0.4.2 다섯 릴리스가 ``__version__ = "0.1.1"`` 인 채로 PyPI 에 나갔고, 그동안 ``kqc pins`` 의
 비교 기준도 0.1.1 이었다. sdist 는 include 목록이 없어 ``.claude/``(에이전트 스킬)·``CLAUDE.md``
 까지 실었다.
@@ -44,17 +44,20 @@ def versions(root: Path = ROOT) -> dict[str, list[str]]:
     out["pyproject.toml"] = [pyproject["project"]["version"]]
     init = (root / "src/krx_quant_core/__init__.py").read_text(encoding="utf-8")
     out["__init__.__version__"] = re.findall(r'^__version__\s*=\s*"([^"]+)"', init, re.M)
-    readme = (root / "README.md").read_text(encoding="utf-8")
-    out["README.md"] = re.findall(rf"{PACKAGE}==([0-9][0-9A-Za-z.+-]*)", readme) + re.findall(
-        rf"{PACKAGE}@v([0-9][0-9A-Za-z.+-]*)", readme
-    )
+    for name in ("README.md", "README.en.md"):
+        if name != "README.md" and not (root / name).is_file():
+            continue
+        readme = (root / name).read_text(encoding="utf-8")
+        out[name] = re.findall(rf"{PACKAGE}==([0-9][0-9A-Za-z.+-]*)", readme) + re.findall(
+            rf"{PACKAGE}@v([0-9][0-9A-Za-z.+-]*)", readme
+        )
     lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
     out["uv.lock"] = [p["version"] for p in lock.get("package", []) if p.get("name") == PACKAGE]
     return out
 
 
 def check_versions(root: Path = ROOT) -> list[str]:
-    """네 자리 버전이 pyproject 버전과 같은지 대조한다.
+    """적힌 버전이 모두 pyproject 버전과 같은지 대조한다.
 
     Args:
         root: 레포 루트.

@@ -9,7 +9,7 @@ import pytest
 
 cmaes = pytest.importorskip("cmaes")
 
-from krx_quant_core.research.evolve.optim import FastCMAwM, bipop  # noqa: E402
+from krx_quant_core.research.evolve.optim import BipopResult, FastCMAwM, bipop  # noqa: E402
 from krx_quant_core.research.evolve.space import Choice, Ordinal, Real, Space  # noqa: E402
 
 
@@ -294,3 +294,14 @@ def test_fast_ask_batch_resampling_exhaustion_matches_library():
             v = np.arange(len(XT), dtype=float)
             lib.tell([(p[1], -x) for p, x in zip(pairs, v, strict=True)])
             fast.tell([(t, -x) for t, x in zip(XT, v, strict=True)])
+
+
+def test_result_summaries_ignore_nan_fitness():
+    vals = np.array([np.nan, 1.0, 3.0, np.nan, 2.0])
+    memo = {i: (float(v), 1, f"p{i}") for i, v in enumerate(vals)}
+    r = BipopResult(np.zeros((5, 1)), vals, list(range(5)), memo, [])
+    assert r.best_value == 3.0 and r.best_payload == "p2"
+    assert r.curve(marks=(2, 4)) == {2: 1.0, 4: 3.0, 5: 3.0}
+    assert [p for _, p in r.top(3)] == ["p2", "p4", "p1"]
+    allnan = BipopResult(np.zeros((1, 1)), np.array([np.nan]), [0], {0: (np.nan, 1, "p")}, [])
+    assert np.isnan(allnan.best_value) and allnan.best_payload == "p"

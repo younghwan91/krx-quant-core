@@ -160,6 +160,41 @@ REGULAR_FIRST_BAR = dtime(9, 0)
 #: 연장되면 15:32 봉에 찍힌다(swing-it ``krx_session.SESSION_CLOSE``). 그 뒤(15:35~ 장후 시간외,
 #: 2026-09-14~ 16:00~19:59 애프터마켓)는 정규장이 아니다.
 REGULAR_LAST_BAR = dtime(15, 32)
+#: 평소 종가 단일가 호가 접수 시간이라 체결 봉이 없는 구간(전 종목 합쳐 0~1행). 여기 봉이 많으면
+#: 마감이 1시간 늦은 날(수능)이다 — 2025-11-13 6,681행, 2026-11-19 12,182행, 종가는 16:30~16:32 봉.
+CLOSE_AUCTION_GAP = (dtime(15, 21), dtime(15, 29))
+#: 마감이 늦은 날의 정규장 마지막 분봉.
+DELAYED_LAST_BAR = dtime(16, 32)
+
+
+def may_close_late(day: date) -> bool:
+    """마감이 1시간 늦을 수 있는 날인가 — 수능일은 늘 11월(2020년은 12월) 목요일이다.
+
+    아닌 날은 분봉을 세지 않는다(날마다 쿼리 하나씩 늘지 않게).
+
+    Args:
+        day: 그날.
+
+    Returns:
+        11·12월 목요일이면 True.
+    """
+    return day.month in (11, 12) and day.weekday() == 3
+
+
+def is_delayed_close(gap_rows: int, n_codes: int) -> bool:
+    """:data:`CLOSE_AUCTION_GAP` 행 수로 마감 지연일(수능)인지 본다.
+
+    종목당 2행, 많아도 전체 100행이면 지연일로 본다 — 평일은 전 종목을 합쳐도 0~1행이라 몇 종목만
+    읽었을 때도 헷갈리지 않는다. 다만 그 시간에 거래가 거의 없는 종목만 읽으면 알아채지 못한다.
+
+    Args:
+        gap_rows: 그 구간의 봉 수.
+        n_codes: 센 종목 수.
+
+    Returns:
+        마감이 1시간 늦은 날이면 True.
+    """
+    return gap_rows >= min(100, max(2, 2 * n_codes))
 
 
 def _sec(t: dtime) -> int:
@@ -585,10 +620,17 @@ def load_day(
                     return _wrap(spec, day, parts, want)
                 if require_complete and not _looks_complete(spec, day, parts):
                     # 부분 수집일도 마찬가지 — 지금 값은 내되 굳히지 않는다(감사 D11).
+                    if refresh:
+                        # 옛 캐시를 두면 다음 호출이 방금 본 것보다 낡은 값을 낸다.
+                        cache.forget(key)
                     out = _wrap(spec, day, parts, want)
                     return out.subset(codes) if codes is not None else out
                 _write_day(cache, key, parts)
-    out = _wrap(spec, day, _read_day(cache, key, want, mmap=mmap), want)
+    try:
+        parts = _read_day(cache, key, want, mmap=mmap)
+    except (KeyError, FileNotFoundError):
+        parts = fetch(None)  # 확인과 읽기 사이에 다른 프로세스의 refresh 가 캐시를 비웠다
+    out = _wrap(spec, day, parts, want)
     return out.subset(codes) if codes is not None else out
 
 
@@ -721,6 +763,8 @@ def load_quotes(day: date, *, levels: int = 10, **kwargs: Any) -> CodeDay:
 def regular_session(bars: CodeDay) -> CodeDay:
     """정규장 봉만 — ``sec`` 가 09:00~15:32(양 끝 포함, :data:`REGULAR_LAST_BAR`)인 행.
 
+    마감이 1시간 늦은 날(수능, :func:`is_delayed_close`)은 16:32 까지다.
+
     2026-09-14 부터 ``minute_bars`` 에 16:00~19:59 애프터마켓 봉(키움 KRX+NXT 통합)이 섞였다 —
     그대로 모으면 고가·저가·종가·거래량이 정규장 값이 아니다. 행은 복사된다(종목
     순서·``dataset``·``day`` 유지).
@@ -732,7 +776,11 @@ def regular_session(bars: CodeDay) -> CodeDay:
         정규장 봉만 남긴 새 :class:`CodeDay`.
     """
     sec = np.asarray(bars.cols["sec"])
-    keep = (sec >= _sec(REGULAR_FIRST_BAR)) & (sec <= _sec(REGULAR_LAST_BAR))
+    lo, hi = CLOSE_AUCTION_GAP
+    gap = int(np.count_nonzero((sec >= _sec(lo)) & (sec <= _sec(hi))))
+    late = may_close_late(bars.day) and is_delayed_close(gap, bars.n_codes)
+    last = DELAYED_LAST_BAR if late else REGULAR_LAST_BAR
+    keep = (sec >= _sec(REGULAR_FIRST_BAR)) & (sec <= _sec(last))
     cs = np.r_[0, np.cumsum(keep, dtype=np.int64)]
     ptr = cs[np.asarray(bars.ptr, np.int64)]  # 종목 경계를 남은 행 기준으로 옮긴다
     cols = {k: np.asarray(v)[keep] for k, v in bars.cols.items()}

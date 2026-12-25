@@ -28,13 +28,13 @@ KOSPI·KOSDAQ 퀀트 시스템의 시장 규칙을 한 곳에 모았습니다. �
 <p align="center"><sub>기준가 구간별 상·하한가 비대칭 폭과 시행일별 증권거래세 계단</sub></p>
 
 - **상한가와 하한가는 대칭이 아닙니다.** 기준가 154,200원의 상한가는 200,000원(+29.70%), 하한가는 108,000원(−29.96%)입니다. 규칙이 갈리는 `daily_bars` 130행 중 대칭식은 25행, 비대칭식은 105행을 맞혔습니다([실측 대조](docs/guide.md#가격제한폭--실측-대조)).
-- **거래세는 날짜마다 다릅니다.** 2019년 0.25%에서 2025년 0.15%, 2026년 0.20%까지 여섯 단계로 바뀝니다. 비용 함수는 거래일을 받아 그날 세율을 적용합니다.
+- **거래세는 날짜마다 다릅니다.** 2019년 0.25%에서 2025년 0.15%, 2026년 0.20%까지 여섯 단계로 바뀝니다. 비용 함수는 날짜를 받아 그날 세율을 적용합니다(세법 기준은 결제일이라, 세율이 바뀌기 직전 2거래일의 매도에는 결제일을 넘깁니다).
 - **표본 외 구간은 한 번만 엽니다.** 실행 원장이 OOS 구간을 git에 잠그며, 최종 평가는 label당 한 번만 시작할 수 있습니다. 재시도도 거부합니다.
 
 ## Quick start
 
 ```bash
-pip install krx-quant-core==0.10.1            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
+pip install krx-quant-core==0.10.2            # extras: [fast] numba · [opt] optuna · [db] psycopg · [evo] cmaes · [portfolio] cvxpy
 # pip install "krx-quant-core @ git+https://github.com/younghwan91/krx-quant-core@<커밋 sha>"  # 릴리스 전 main 커밋 고정 설치
 ```
 
@@ -84,7 +84,7 @@ Python 3.11 이상이 필요합니다. 필수 의존성은 `kiwoom-client`(호�
 | `stats/` | Deflated/Probabilistic Sharpe, t-haircut, purged walk-forward, 부트스트랩, 취약성, 선택편향, 층 매칭 대조군, `ic` |
 | `portfolio/` | `optimize` — 팩터 위험모델 위 제약 평균-분산 최적화 (`[portfolio]` extra 필요) |
 | `research/` | `run_sweep`(격자·병렬·캐시), `optuna_search`, `evolve`(BIPOP CMAwM·세대 프로토콜·짝 레이싱·봉인) |
-| `runtime/` | 호스트 가드, 실행 기록 `start_run`, OOS 하드 잠금, `kqc` CLI(원격 실행·`nightly`·`pins`) |
+| `runtime/` | 호스트 가드(`start_run`·`run_sweep`은 호스트명이 `simnode`인 서버에서만 실행됩니다), 실행 기록 `start_run`, OOS 하드 잠금, `kqc` CLI(원격 실행·`nightly`·`pins`) |
 
 모듈 간 의존 관계와 데이터 흐름은 [ARCHITECTURE.md](ARCHITECTURE.md)에, 환경 변수 설정은 [가이드의 설정 절](docs/guide.md#설정)에 정리했습니다.
 

@@ -34,7 +34,13 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from .daily import AFTERMARKET_START, TRADE_VALUE_UNIT, daily_panel, load_daily_bars
+from .daily import (
+    _EQUITY_TABLES,
+    AFTERMARKET_START,
+    TRADE_VALUE_UNIT,
+    daily_panel,
+    load_daily_bars,
+)
 from .db import connect, fetch_frame, sql_literal
 
 __all__ = [
@@ -148,8 +154,7 @@ def _equity_codes(conn: Any) -> set[str]:
     """
     rows = fetch_frame(
         conn,
-        "SELECT code FROM stocks UNION SELECT code FROM delisted_stocks "
-        "UNION SELECT code FROM kind_delistings",
+        " UNION ".join(f"SELECT code FROM {t}" for t in _EQUITY_TABLES),
         ["code"], dtypes={"code": str},
     )  # fmt: skip
     return set(rows["code"].astype(str))
@@ -713,6 +718,10 @@ def style_panels(x: RiskInputs) -> dict[str, NDArray[np.float64]]:
             "liquidity": liquidity, "value": value}  # fmt: skip
 
 
+#: :func:`_beta_resid_vol` 이 한 번에 도는 종목 수(숫자엔 영향 없음).
+_BETA_ROW_CHUNK = 128
+
+
 def _beta_resid_vol(
     ret: NDArray[np.float64], mkt: NDArray[np.float64]
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -730,32 +739,38 @@ def _beta_resid_vol(
     rvol = np.full((n, t_len), np.nan)
     lam = 0.5 ** (1.0 / BETA_HALF_LIFE)
     w_full = lam ** np.arange(BETA_WINDOW - 1, -1, -1, dtype=np.float64)
-    for t in range(BETA_WINDOW, t_len):
-        r = ret[:, t - BETA_WINDOW + 1 : t + 1]
-        m = mkt[t - BETA_WINDOW + 1 : t + 1]
-        ok = np.isfinite(r) & np.isfinite(m)[None, :]
-        w = np.where(ok, w_full[None, :], 0.0)
-        sw = w.sum(1)
-        nobs = ok.sum(1)
-        mm = np.where(ok, m[None, :], 0.0)
-        rr = np.where(ok, r, 0.0)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            mbar = (w * mm).sum(1) / sw
-            rbar = (w * rr).sum(1) / sw
-            cov = (w * (mm - mbar[:, None]) * (rr - rbar[:, None])).sum(1) / sw
-            var = (w * (mm - mbar[:, None]) ** 2).sum(1) / sw
-            b = cov / var
-        b[nobs < BETA_MIN_OBS] = np.nan
-        beta[:, t] = b
-        tail = slice(BETA_WINDOW - RESID_WINDOW, BETA_WINDOW)
-        res = rr[:, tail] - b[:, None] * mm[:, tail]
-        okt = ok[:, tail]
-        cnt = okt.sum(1)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            mu = np.where(okt, res, 0.0).sum(1) / cnt
-            sd = np.sqrt(np.where(okt, (res - mu[:, None]) ** 2, 0.0).sum(1) / (cnt - 1))
-        sd[cnt < RESID_WINDOW // 2] = np.nan
-        rvol[:, t] = sd
+    # 종목 블록으로 나눠 임시 배열이 CPU 캐시에 들어가게 하고, 날마다 251일이 겹치는 마스크는
+    # 한 번만 만든다. 축소가 종목(행)마다 독립이라 합산 순서와 결과는 그대로다(비트 동일).
+    mkt_ok = np.isfinite(mkt)
+    for lo in range(0, n, _BETA_ROW_CHUNK):
+        rows = slice(lo, lo + _BETA_ROW_CHUNK)
+        ok_all = np.isfinite(ret[rows]) & mkt_ok[None, :]
+        mm_all = np.where(ok_all, mkt[None, :], 0.0)
+        rr_all = np.where(ok_all, ret[rows], 0.0)
+        for t in range(BETA_WINDOW, t_len):
+            win = slice(t - BETA_WINDOW + 1, t + 1)
+            ok, mm, rr = ok_all[:, win], mm_all[:, win], rr_all[:, win]
+            w = np.where(ok, w_full[None, :], 0.0)
+            sw = w.sum(1)
+            nobs = ok.sum(1)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                mbar = (w * mm).sum(1) / sw
+                rbar = (w * rr).sum(1) / sw
+                dm = mm - mbar[:, None]
+                cov = (w * dm * (rr - rbar[:, None])).sum(1) / sw
+                var = (w * dm**2).sum(1) / sw
+                b = cov / var
+            b[nobs < BETA_MIN_OBS] = np.nan
+            beta[rows, t] = b
+            tail = slice(BETA_WINDOW - RESID_WINDOW, BETA_WINDOW)
+            res = rr[:, tail] - b[:, None] * mm[:, tail]
+            okt = ok[:, tail]
+            cnt = okt.sum(1)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                mu = np.where(okt, res, 0.0).sum(1) / cnt
+                sd = np.sqrt(np.where(okt, (res - mu[:, None]) ** 2, 0.0).sum(1) / (cnt - 1))
+            sd[cnt < RESID_WINDOW // 2] = np.nan
+            rvol[rows, t] = sd
     return beta, rvol
 
 

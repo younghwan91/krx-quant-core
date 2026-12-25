@@ -53,6 +53,9 @@
 
 2026 개정은 시행령 개정 보도로 확인했고, 그 이전 단계는 2차 출처다. 법령 원문으로 확인되면 이 표를 갱신한다.
 
+시행일은 **결제일(T+2)** 기준이다 — 2019-06-03 인하는 5-30 체결분부터 적용됐다. `tax_rate`·`round_trip_cost` 는 받은 날짜를
+시행일과 그대로 견주므로, 세율이 바뀌기 직전 2거래일의 매도는 결제일을 넘겨야 맞다.
+
 ## 실행 원장과 OOS 잠금 (`runtime`)
 
 백테스트는 전용 호스트(`simnode`)에서만 돈다. 숫자마다 어디서·어떤 코드로·어떤 데이터로·몇 번째 시도로 나왔는지 기계가 남긴다.
@@ -102,7 +105,7 @@ class MyStrategy:
 # (execution.paper ↔ backtest.replay 상호 의존이라 backtest/__init__ 이 이걸 다시 내보내면 순환 임포트가 난다).
 from krx_quant_core.backtest.replay import merge_events, run_replay
 
-events = merge_events(bars=daily_bars_df)   # ts, code, open/high/low/close, volume
+events = merge_events(quotes=quotes_df)   # ts, code, bid, ask — 하루치(run_replay 한 번 = 거래일 하루)
 result = run_replay(MyStrategy(), events)
 result.fills, result.trades, result.book.realized_krw   # trades = 청산 원장(매도 fill 당 한 행)
 
@@ -166,6 +169,13 @@ engine.feed(Quote(now_kst(), "005930", 70_000, 70_100))   # 웹소켓 시세 이
   - 매니저 밖에서 킬스위치를 고쳤으면(`kill.force_stop()`, 직접 `record_trade`) `save_state()` 로 바로 남긴다.
     제출 응답과 저장 사이에 죽으면 그 주문번호는 저장되지 않는다(체결은 `foreign_fills` — 지금과 같다).
   - 가드의 일일 주문 횟수는 복원하지 않는다(재시작하면 0 부터 센다).
+  - `KiwoomBroker(fills_verified=True)` 는 체결 기준선도 되살려야 한다. 장부를 journal 로 되살린 뒤
+    `broker.prime(baseline=book.filled_qty(오늘 날짜))` 를 부르면 내려가 있던 사이의 체결이 다음 `sync()` 에
+    들어온다. 인자 없는 `prime()` 은 그 체결을 건너뛰고, `prime` 을 안 부르면 이미 반영한 체결을 두 번 넣는다.
+- **`fills_verified=True` 를 켜기 전에 알아 둘 틈 둘.** ① 청산이 체결된 뒤 다음 `sync()` 전에 같은 종목을
+  다시 팔면, 미체결에서는 빠졌고 장부는 아직 그대로라 막히지 않는다(공유 계좌면 다른 데몬의 주식이 팔린다).
+  청산을 다시 내기 전에 `oms.sync()` 를 먼저 부른다. ② `own_orders` 는 프로세스가 자정을 넘겨도 비워지지
+  않는다. 데몬은 장이 끝나면 내리고 다음 날 새로 띄운다.
 - **`InstanceLock`** 은 같은 계좌를 도는 데몬이 두 번 뜨는 사고(이중 매수의 원인이었다)를
   `flock(LOCK_EX|LOCK_NB)` 로 막는다. 이미 잡혀 있으면 `AlreadyRunning` — 데몬은 이걸 정상 종료로
   다뤄야 한다(재시작 루프가 계속 두 번째 인스턴스를 죽이면 안 된다).
@@ -250,7 +260,7 @@ t = ceiling_table([(path["bid"], path["ask"]) for path in paths], cost=cost, hor
 t[t.kind == "taker"][["horizon", "median_bp", "frac_pos"]]
 
 # 2. 선택편향 — 검증 최대로 고른 체크포인트는 실력 없이 몇 bp 오르나
-rep = selection_bias_report(val_log_rows)      # val_n·val_daymean_bp·val_mean_bp 열
+rep = selection_bias_report(val_log_rows)      # dict 목록: val_n·val_daymean_bp·val_mean_bp
 rep.premium_vs_random, rep.expected_max_curve
 
 # 3. 일중·야간 분해 — 이 유니버스의 일중은 구조적으로 음수인가
@@ -297,7 +307,7 @@ simnode 실측(2026-10-07 하루치, 콜드 → 웜): 틱 190만 행 5.4s → 1m
 정규장 값이 아니다. 다음 날 가격제한 기준가는 **정규장** 종가다. 분봉 일부도 권리락·병합이 소급된 값으로 재수집돼 있다.
 
 ```python
-mb = D.load_minute_bars(date(2026, 10, 8), session="regular")    # 09:00~15:32 봉만
+mb = D.load_minute_bars(date(2026, 10, 8), session="regular")    # 09:00~15:32 봉만(마감이 늦은 수능일은 ~16:32)
 bars = D.load_daily_bars("2026-09-01", "2026-10-12", session="regular")  # 09-14~ 행을 분봉 정규장 집계로
 bp = D.base_price(date(2026, 10, 12), ["005930"])                 # base 262,000 (일봉 종가 263,000)
 limit_up_price(bp.base[0])                                       # 340,500 — 일봉 종가로는 341,500
@@ -367,7 +377,7 @@ res.best_payload, res.best_value, res.uniq, res.restarts, res.top(5)
 
 | 환경 변수 | 기본값 | 하는 일 |
 |---|---|---|
-| `KR_QUANT_DB` | 없음 | 공용 Postgres DSN입니다. `data` 층과 `runtime.runindex`가 읽습니다. 비어 있으면 `.env`를 위로 올라가며 찾습니다 |
+| `KR_QUANT_DB` | 없음 | 공용 Postgres DSN입니다. `data` 층과 `runtime.runindex`가 읽습니다. 비어 있으면 `data` 층만 `.env`를 위로 올라가며 찾습니다 |
 | `KQC_ENV_FILE` | 없음 | DSN을 찾을 `.env` 파일 경로를 직접 지정합니다 |
 | `KQC_DATA` | `~/.kqc/data` | 열 단위 `.npy` 캐시를 두는 루트입니다 |
 | `KQC_CACHE` | `~/.kqc/cache` | `run_sweep` 결과 캐시 위치입니다 |
@@ -392,7 +402,7 @@ KRX_QUANT_CORE_DISABLE_NUMBA=1 uv run --extra dev --extra fast pytest -q   # num
 krx-quant-core/
 ├── src/krx_quant_core/   # market · costs · execution · risk · backtest(lob) · data · stats · portfolio · research · runtime
 ├── tests/                # 소스와 같은 서브패키지 구조, numba 경로와 폴백이 같은 골든을 통과
-├── scripts/              # check_release.py(버전 네 곳 대조) · 브랜드 이미지 생성기 · 위험모델 검증
+├── scripts/              # check_release.py(버전 적힌 곳 모두 대조) · 브랜드 이미지 생성기 · 위험모델 검증
 └── docs/                 # guide.md(상세 가이드) · superpowers/(설계·계획) · diagrams/ · images/
 ```
 

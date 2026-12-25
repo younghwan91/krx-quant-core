@@ -124,3 +124,57 @@ def test_sync_book_io_error_does_not_drop_rest_of_batch(tmp_path):
     failed = [r for r in rows if r.get("event") == "book_apply_failed"]
     assert len(failed) == 1
     assert failed[0]["code"] == CODE and failed[0]["error"] == "OSError: disk full"
+
+
+# ---------------------------------------------------------------- 개행 없이 끝난 주문 로그
+
+
+def _log_one_order(log) -> None:
+    mr = _om(PaperBroker(), order_log=log).buy(CODE, 1, 10_000, ref_price=10_000)
+    assert mr.status is OrderStatus.SUBMITTED
+
+
+def test_order_log_append_after_lost_newline_keeps_both_rows(tmp_path):
+    """끝줄이 온전한데 개행만 빠졌으면 앞 행과 새 행이 둘 다 읽힌다."""
+    log = tmp_path / "orders.jsonl"
+    log.write_text('{"event": "before"}', encoding="utf-8")
+
+    _log_one_order(log)
+
+    first, second = log.read_text(encoding="utf-8").splitlines()
+    assert json.loads(first) == {"event": "before"}
+    assert json.loads(second)["status"] == "submitted"
+
+
+def test_order_log_append_after_torn_line_keeps_fragment_apart(tmp_path):
+    """쓰다 만 끝줄은 증거로 남기고, 새 행은 거기 붙지 않는다(한글 바이트 중간에서 잘린 경우)."""
+    log = tmp_path / "orders.jsonl"
+    torn = '{"event": "before"}\n{"blocked_reason": "청'.encode()[:-1]
+    log.write_bytes(torn)
+
+    _log_one_order(log)
+
+    data = log.read_bytes()
+    assert data.startswith(torn + b"\n")
+    assert json.loads(data[len(torn) + 1 :])["status"] == "submitted"
+
+
+def test_order_log_adds_no_blank_line_when_newline_is_present(tmp_path):
+    log = tmp_path / "orders.jsonl"
+    log.write_text('{"event": "before"}\n', encoding="utf-8")
+
+    _log_one_order(log)
+
+    assert len(log.read_text(encoding="utf-8").split("\n")) == 3  # 두 행 + 끝 개행
+
+
+def test_order_log_still_appends_when_tail_cannot_be_read(tmp_path):
+    """끝을 확인하지 못해도(쓰기 전용 로그) 행은 남긴다."""
+    log = tmp_path / "orders.jsonl"
+    log.write_text('{"event": "before"}\n', encoding="utf-8")
+    log.chmod(0o200)
+    try:
+        _log_one_order(log)
+    finally:
+        log.chmod(0o600)
+    assert json.loads(log.read_text(encoding="utf-8").splitlines()[1])["status"] == "submitted"

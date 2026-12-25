@@ -79,6 +79,9 @@ class PaperBroker:
         fill_basis: 대기 주문 판정 기준(``"through"`` 또는 ``"touch"``).
         latency_sec: 주문 도착 지연(초).
         holdings: 시작 보유. ``None`` 이면 빈 계좌.
+        latency_from: 지연을 재는 기준 시각. ``"code"``(기본)는 그 종목의 마지막 시세,
+            ``"market"`` 은 모든 종목을 통틀어 마지막 시세. 다른 종목 이벤트에 반응해 내는
+            다종목 전략은 ``"code"`` 면 주문 전에 이미 도착한 것으로 잡혀 체결이 낙관적이 된다.
     """
 
     def __init__(
@@ -87,7 +90,12 @@ class PaperBroker:
         fill_basis: FillBasis = "through",
         latency_sec: float = 0.0,
         holdings: dict[str, Holding] | None = None,
+        latency_from: Literal["code", "market"] = "code",
     ) -> None:
+        if latency_from not in ("code", "market"):
+            raise ValueError(f"latency_from 은 'code'·'market' 이다: {latency_from!r}")
+        self._latency_from = latency_from
+        self._last_market_ts: datetime | None = None
         self._fill_basis = fill_basis
         self._latency_sec = latency_sec
         self._holdings: dict[str, Holding] = dict(holdings) if holdings else {}
@@ -129,6 +137,8 @@ class PaperBroker:
         self._next_ord_no += 1
 
         last_ts = self._last_seen_ts.get(intent.code)
+        if self._latency_from == "market":
+            last_ts = self._last_market_ts
         arrival_ts = last_ts + timedelta(seconds=self._latency_sec) if last_ts is not None else None
         self._orders[ord_no] = _Pending(intent=intent, ord_no=ord_no, arrival_ts=arrival_ts)
 
@@ -237,6 +247,8 @@ class PaperBroker:
             del self._orders[ord_no]
 
         self._last_seen_ts[code] = ts
+        if self._last_market_ts is None or ts > self._last_market_ts:
+            self._last_market_ts = ts
         return fills
 
     def _judge_fill(

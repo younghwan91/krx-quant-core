@@ -674,3 +674,80 @@ def test_normalize_ord_no_public():
     assert normalize_ord_no("0000000") == "0000000"
     assert normalize_ord_no("P000001") == "P000001"
     assert not hasattr(kb, "_norm_ord_no")
+
+
+# ----- 연속 조회·알아볼 수 없는 응답·재시작 기준선 ---------------------------------
+
+
+def _paged(rows_key: str, pages: list[list[dict[str, Any]]]):
+    """``cont_yn``/``next_key`` 를 따라가는 가짜 조회. 받은 kwargs 는 ``calls`` 에 남는다."""
+    calls: list[dict[str, Any]] = []
+
+    def fn(cont_yn: str = "N", next_key: str = "", **kwargs: Any) -> dict[str, Any]:
+        calls.append({"cont_yn": cont_yn, "next_key": next_key, **kwargs})
+        i = int(next_key) if cont_yn == "Y" else 0
+        more = i + 1 < len(pages)
+        return {
+            rows_key: pages[i],
+            "cont-yn": "Y" if more else "N",
+            "next-key": str(i + 1) if more else "",
+        }
+
+    fn.calls = calls  # type: ignore[attr-defined]
+    return fn
+
+
+def _held(code: str) -> dict[str, str]:
+    return {"stk_cd": f"A{code}", "rmnd_qty": "10", "pur_pric": "1000"}
+
+
+def test_holdings_follow_continuation_pages():
+    balance = _paged("acnt_evlt_remn_indv_tot", [[_held("000660")], [_held("005930")]])
+    broker = KiwoomBroker(_make_api(balance=balance))
+    assert set(broker.holdings()) == {"000660", "005930"}
+    assert [c["cont_yn"] for c in balance.calls] == ["N", "Y"]
+    assert all(c["dmst_stex_tp"] == "KRX" for c in balance.calls)  # 바디는 페이지마다 같다
+
+
+def test_open_orders_follow_continuation_pages():
+    def row(no: str) -> dict[str, str]:
+        return {"ord_no": no, "stk_cd": "005930", "io_tp_nm": "-매도", "ord_qty": "3",
+                "oso_qty": "3", "ord_pric": "1000"}
+
+    broker = KiwoomBroker(_make_api(unfilled=_paged("oso", [[row("1")], [row("2")], [row("3")]])))
+    assert [o.ord_no for o in broker.open_orders()] == ["1", "2", "3"]
+
+
+def test_endless_pages_raise_instead_of_truncating(monkeypatch):
+    monkeypatch.setattr(kb, "_MAX_PAGES", 2)
+    pages = [[_held("000660")], [_held("005930")], [_held("035420")]]
+    broker = KiwoomBroker(_make_api(balance=_paged("acnt_evlt_remn_indv_tot", pages)))
+    with pytest.raises(RuntimeError, match="페이지"):
+        broker.holdings()
+
+
+def test_client_error_without_payload_is_unknown_not_rejected():
+    # kiwoom-client 는 200 본문이 JSON 객체가 아니면 response 없이 code=-1 을 던진다.
+    api = _make_api(buy=_recorder([KiwoomAPIError(-1, "JSON 객체가 아닌 응답입니다 (list)")]))
+    result = KiwoomBroker(api, dry_run=False).submit(_buy_intent())
+    assert result.submitted and result.return_code is None and not result.ok
+    assert "JSON" in result.return_msg
+
+
+def test_unreadable_return_code_keeps_order_number():
+    api = _make_api(buy=_recorder([{"return_code": "abc", "ord_no": "0001234"}]))
+    result = KiwoomBroker(api, dry_run=False).submit(_buy_intent())
+    assert result.return_code is None and result.ord_no == "0001234"
+
+
+def test_prime_baseline_emits_only_fills_missed_while_down():
+    def row(no: str, qty: str) -> dict[str, str]:
+        return {"ord_no": no, "stk_cd": "005930", "io_tp_nm": "+매수", "cntr_qty": qty,
+                "cntr_pric": "1000"}
+
+    filled = _recorder([{"cntr": [row("0000001", "10"), row("0000002", "5")]}])
+    broker = KiwoomBroker(_make_api(filled=filled), fills_verified=True)
+    broker.prime(baseline={"0000001": 4})
+    assert filled.calls == []  # 기준선을 받으면 조회하지 않는다
+    assert [(f.ord_no, f.qty) for f in broker.poll_fills()] == [("0000001", 6), ("0000002", 5)]
+    assert broker.poll_fills() == []

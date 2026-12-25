@@ -573,12 +573,12 @@ class BipopResult:
 
     @property
     def best_index(self) -> int:
-        """이력 순서 첫 최대.
+        """이력 순서 첫 최대. NaN 적합도는 건너뛴다(전부 NaN 이면 0).
 
         Returns:
             최고 적합도가 처음 나온 이력 위치.
         """
-        return int(np.argmax(self.hist_values))
+        return int(np.argmax(np.where(np.isnan(self.hist_values), -np.inf, self.hist_values)))
 
     @property
     def best_key(self) -> Any:
@@ -625,12 +625,12 @@ class BipopResult:
         Returns:
             평가 수 → 그때까지의 최고 적합도.
         """
-        c = np.maximum.accumulate(self.hist_values)
+        c = np.fmax.accumulate(self.hist_values)  # fmax: NaN 하나가 뒤 전체로 번지지 않게
         ms = [m for m in (*marks, len(c)) if m <= len(c)]
         return {m: float(c[m - 1]) for m in ms}
 
     def top(self, k: int) -> list[tuple[float, Any]]:
-        """memo 값 상위 k(안정 정렬 — 같은 값이면 처음 본 순서).
+        """memo 값 상위 k(안정 정렬 — 같은 값이면 처음 본 순서, NaN 은 맨 뒤).
 
         Args:
             k: 돌려줄 개수.
@@ -638,7 +638,7 @@ class BipopResult:
         Returns:
             ``(값, payload)`` 목록(값 내림차순).
         """
-        vals = sorted(self.memo.values(), key=lambda v: -v[0])[:k]
+        vals = sorted(self.memo.values(), key=lambda v: (v[0] != v[0], -v[0]))[:k]
         return [(v[0], v[2]) for v in vals]
 
 

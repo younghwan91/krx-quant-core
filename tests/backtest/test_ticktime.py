@@ -111,3 +111,8 @@ def test_validation():
         forward_max_last([1, 2], [1.0], 5)
     f, last = forward_max_last(np.array([1.0]), np.array([5.0]), 10)
     assert np.isnan(f[0]) and last[0] == -1
+
+
+def test_forward_max_skips_nan_prices():
+    fmax, last = forward_max_last([0, 1, 2, 3], [1.0, 3.0, np.nan, 10.0], 5)
+    assert fmax[:3].tolist() == [10.0, 10.0, 10.0] and last[:3].tolist() == [3, 3, 3]

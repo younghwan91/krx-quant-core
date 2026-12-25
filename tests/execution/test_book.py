@@ -231,3 +231,46 @@ def test_to_frame_row_count_equals_sell_fill_count():
         "pnl",
     ]
     assert frame["qty"].tolist() == [30, 30]
+
+
+def _fill(no: str, qty: int = 1, side: str = "buy", day: int = 16) -> Fill:
+    return Fill(no, CODE, side, qty, 10_000, datetime(2026, 9, day, 9, 0, 0))
+
+
+def test_filled_qty_survives_reload_and_splits_by_day(tmp_path):
+    book = PositionBook(journal=tmp_path / "j.jsonl")
+    for f in (_fill("0000007", 3), _fill("7", 2), _fill("8", 4, "sell"), _fill("7", 1, day=17)):
+        book.apply(f)
+    with pytest.raises(ValueError, match="보유 초과"):
+        book.apply(_fill("9", 99, "sell"))  # 반영하지 못한 체결은 세지 않는다
+    day = datetime(2026, 9, 16).date()
+    assert book.filled_qty(day) == {"7": 5, "8": 4}
+    assert PositionBook.load(tmp_path / "j.jsonl").filled_qty(day) == {"7": 5, "8": 4}
+
+
+def test_torn_last_journal_line_is_skipped_then_dropped(tmp_path, caplog):
+    path = tmp_path / "j.jsonl"
+    PositionBook(journal=path).apply(_fill("1", 3))
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('{"ord_no": "2", "co')  # 쓰다가 전원이 나간 줄
+    book = PositionBook.load(path)
+    assert book.position(CODE).qty == 3
+    assert "쓰다 말았다" in caplog.text
+    book.apply(_fill("3", 2))
+    assert PositionBook.load(path).position(CODE).qty == 5  # 새 줄이 조각에 붙지 않는다
+
+
+def test_journal_missing_only_final_newline_keeps_that_fill(tmp_path):
+    path = tmp_path / "j.jsonl"
+    PositionBook(journal=path).apply(_fill("1", 3))
+    path.write_text(path.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
+    book = PositionBook.load(path)
+    book.apply(_fill("2", 2))
+    assert PositionBook.load(path).position(CODE).qty == 5
+
+
+def test_corrupt_middle_journal_line_still_raises(tmp_path):
+    path = tmp_path / "j.jsonl"
+    path.write_text("{broken\n", encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError):
+        PositionBook.load(path)

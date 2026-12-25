@@ -176,3 +176,10 @@ def test_pool_order_and_single_thread_env():
     assert {k: os.environ.get(k) for k in THREAD_ENV} == before
     with pytest.raises(RuntimeError):
         EvoPool(2).map(abs, [1])
+
+
+def test_race_candidate_with_nan_score_never_leads():
+    table = {"crashed": math.nan, "good": 0.0, "bad": -6.0}
+    res = race(list(table), range(6), run=lambda c, off: table[c] + 0.01 * (off % 2))
+    assert res.leader == "good"
+    assert "bad" in res.eliminated

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from krx_quant_core.execution.events import Holding
 from krx_quant_core.execution.orders import OrderIntent
 from krx_quant_core.execution.paper import PaperBroker
@@ -211,3 +213,22 @@ def test_poll_fills_drains_incrementally():
 
     second_poll = broker.poll_fills()
     assert second_poll == []
+
+
+def test_latency_from_market_counts_from_latest_quote_of_any_code():
+    def fills(latency_from: str) -> int:
+        broker = PaperBroker(latency_sec=2.0, latency_from=latency_from)
+        broker.on_quote(CODE, _ts(0), 9_990, 9_995)
+        broker.on_quote("000660", _ts(60), 9_990, 9_995)  # 이 이벤트에 반응해 CODE 를 산다
+        broker.submit(_buy())
+        early = broker.on_quote(CODE, _ts(61), 9_990, 9_995)
+        late = broker.on_quote(CODE, _ts(62), 9_990, 9_995)
+        return len(early) * 10 + len(late)
+
+    assert fills("market") == 1  # 60초 + 지연 2초 뒤에만 체결
+    assert fills("code") == 10  # 기본값: 0초 시세 기준이라 이미 도착한 것으로 본다
+
+
+def test_latency_from_rejects_unknown_value():
+    with pytest.raises(ValueError, match="latency_from"):
+        PaperBroker(latency_from="quote")

@@ -6,7 +6,7 @@ on:
       - "v*"
 
 # PyPI 업로드는 되돌릴 수 없다. 그래서 올리기 전에 이 워크플로 안에서 직접 확인한다:
-# 태그가 main 위에 있는가 · 태그 = 버전 네 곳 · 테스트 통과 · sdist 내용.
+# 태그가 main 위에 있는가 · 태그 = 버전 일치 · 테스트 통과 · sdist 내용.
 # (전에는 태그만 보고 바로 올렸다 — v0.8.0 은 같은 커밋의 CI 시작 7초 뒤에 업로드가 시작됐고,
 #  v0.2.0~v0.4.2 는 __version__ 이 0.1.1 인 채로 나갔다. release 환경엔 보호 규칙이 없다.)
 
@@ -18,7 +18,7 @@ jobs:
     strategy:
       matrix:
         # numba 경로와 순수 파이썬 폴백이 같은 골든을 통과해야 한다(ci.yml 과 같은 두 설치).
-        extras: ["dev,fast,portfolio", "dev"]
+        extras: ["dev,fast,portfolio,opt", "dev"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -34,23 +34,19 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "::error::$GITHUB_REF_NAME 은 main 밖 커밋($GITHUB_SHA)이다"; exit 1; }
 
-      - name: 태그 = 버전 네 곳
+      - name: 태그 = 버전 일치
         run: python scripts/check_release.py --tag "$GITHUB_REF_NAME"
 
       - run: pip install -e ".[${{ matrix.extras }}]"
       - run: pytest -q
 
-  publish:
+  build:
+    # 빌드 도구(build·hatchling·플러그인)는 버전 고정 없이 PyPI 에서 받는다 — 배포 권한(id-token)이 없는
+    # 잡에서만 돌린다.
     needs: verify
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      # id-token 만 적으면 나머지 스코프가 전부 none 이 된다.
-      # 그러면 GITHUB_TOKEN 이 레포를 못 읽어 checkout 이
-      # "remote: Repository not found" 로 죽는다 (레포가 비공개일 때).
       contents: read
-      id-token: write
-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -66,6 +62,25 @@ jobs:
 
       - name: sdist 내용 검사
         run: python scripts/check_release.py --tag "$GITHUB_REF_NAME" --sdist dist/*.tar.gz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    # 받은 파일을 올리기만 한다 — checkout·pip 을 넣지 말 것(tests/test_workflow_pins.py 가 막는다).
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3 (release/v1)

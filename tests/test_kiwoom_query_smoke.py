@@ -210,3 +210,44 @@ def test_code_shape(smoke):
     assert smoke.code_shape("005930_NX") == "999999_NX"
     assert smoke.code_shape("0155E0") == "9999X9"
     assert smoke.code_shape(None) == ""
+
+
+def test_parse_check_reports_codes_the_normalizer_changes(smoke, monkeypatch):
+    rows = [
+        {"ord_no": "1", "stk_cd": "A005930", "io_tp_nm": "+매수", "ord_qty": "1", "oso_qty": "1"},
+        {"ord_no": "2", "stk_cd": "005930_NX", "io_tp_nm": "-매도", "ord_qty": "1", "oso_qty": "1"},
+    ]
+    responses = {"ka10075_all": {"oso": rows}, "ka10076_all": {"cntr": rows[:1]}}
+    # 접미를 뗄 줄 모르는 정규화 — 결과가 6자라 길이 검사로는 안 보인다(AUDIT M5).
+    monkeypatch.setattr(
+        smoke, "normalize_code", lambda c: "".join(ch for ch in c if ch.isalnum())[-6:]
+    )
+    assert smoke.parse_check(responses)["code_mismatches"] == {"ka10075_all": {"999999_NX": 1}}
+    monkeypatch.setattr(smoke, "normalize_code", lambda c: c.split("_")[0][-6:])
+    assert smoke.parse_check(responses)["code_mismatches"] == {}
+
+
+def test_code_mismatches_flags_unreadable_code(smoke):
+    assert smoke.code_mismatches({"cntr": [{"stk_cd": "MASKED"}, {"stk_cd": ""}]}) == {"": 1}
+
+
+def test_fixture_file_does_not_reveal_row_counts(smoke, monkeypatch, tmp_path):
+    """보유 종목 수·당일 체결 건수도 개인 정보다 — 형식·매매구분마다 한 행만 저장한다."""
+    holding = {"stk_nm": "가", "rmnd_qty": "3", "pur_pric": "1"}
+    fill = {"ord_no": "0000001", "cntr_qty": "1"}
+    masked = {
+        "kt00018_krx": {"response": {"acnt_evlt_remn_indv_tot": [
+            {**holding, "stk_cd": f"A{c}"} for c in ("005930", "000660", "0155E0")]}},
+        "ka10076_all": {"response": {"cntr": [
+            {**fill, "stk_cd": c, "io_tp_nm": s}
+            for c, s in (("005930", "+매수"), ("000660", "+매수"), ("005930_NX", "-매도"))]}},
+    }  # fmt: skip
+    monkeypatch.setenv("KIWOOM_APP_KEY", "k")
+    monkeypatch.setenv("KIWOOM_APP_SECRET", "s")
+    monkeypatch.setattr(smoke, "run", lambda **_: (masked, {}, smoke.Masker()))
+    assert smoke.main(["--out-dir", str(tmp_path), "--tag", "t"]) == 0
+    doc = json.loads((tmp_path / "kiwoom_query_smoke_t.json").read_text(encoding="utf-8"))
+    saved = doc["responses"]
+    codes = [r["stk_cd"] for r in saved["kt00018_krx"]["response"]["acnt_evlt_remn_indv_tot"]]
+    assert codes == ["A005930", "A0155E0"]
+    assert [r["io_tp_nm"] for r in saved["ka10076_all"]["response"]["cntr"]] == ["+매수", "-매도"]
